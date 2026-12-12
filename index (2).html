@@ -1,0 +1,1932 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="FocusGoal" />
+  <meta name="theme-color" content="#2563eb" />
+  <title>FocusGoal — Timer & Target Tracker</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-soft: #eff6ff;
+      --success: #10b981;
+      --success-soft: #ecfdf5;
+      --warning: #f59e0b;
+      --warning-soft: #fffbeb;
+      --danger: #ef4444;
+      --danger-soft: #fef2f2;
+      --shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+      --radius: 16px;
+    }
+
+    [data-theme="dark"] {
+      --bg: #0b1120;
+      --surface: #131c31;
+      --surface-2: #1e293b;
+      --border: #283548;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #60a5fa;
+      --primary-soft: rgba(59, 130, 246, 0.16);
+      --success: #10b981;
+      --success-soft: rgba(16, 185, 129, 0.15);
+      --warning: #fbbf24;
+      --warning-soft: rgba(251, 191, 36, 0.15);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.15);
+      --shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+      transition: background 0.2s, color 0.2s;
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 16px 20px 64px;
+    }
+
+    /* Header */
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 0 20px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 20px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--primary);
+      color: #fff;
+      display: grid;
+      place-items: center;
+    }
+
+    .brand h1 { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.02em; }
+    .brand span { font-size: 0.78rem; color: var(--text-muted); display: block; }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button {
+      font: inherit;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 9px 13px;
+      min-height: 40px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    }
+
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+
+    @media (hover: hover) {
+      button:hover:not(:disabled) { background: var(--surface-2); }
+      .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    .btn-success {
+      background: var(--success);
+      color: #fff;
+      border-color: var(--success);
+    }
+
+    .btn-danger-ghost {
+      color: var(--danger);
+      border-color: transparent;
+      background: transparent;
+    }
+
+    .badge-count {
+      background: var(--surface-2);
+      color: var(--text-muted);
+      font-size: 0.72rem;
+      padding: 1px 6px;
+      border-radius: 99px;
+    }
+
+    .offline-pill {
+      display: none;
+      background: var(--warning-soft);
+      color: var(--warning);
+      border: 1px solid var(--warning);
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 99px;
+    }
+    .offline-pill.visible { display: inline-flex; align-items: center; gap: 6px; }
+
+    /* Stats Strip */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .stat-label { font-size: 0.78rem; color: var(--text-muted); font-weight: 600; }
+    .stat-value { font-size: 1.35rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .stat-sub { font-size: 0.76rem; color: var(--text-muted); margin-top: 3px; }
+
+    /* Main Split Layout (iPad & Desktop friendly) */
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (min-width: 768px) {
+      .main-grid {
+        grid-template-columns: 370px 1fr;
+      }
+      .timer-panel {
+        position: sticky;
+        top: 16px;
+      }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow);
+    }
+
+    /* Timer Panel */
+    .mode-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--surface-2);
+      padding: 4px;
+      border-radius: 12px;
+      margin-bottom: 16px;
+    }
+
+    .mode-btn {
+      border: none;
+      background: transparent;
+      min-height: 36px;
+      border-radius: 9px;
+      color: var(--text-muted);
+    }
+
+    .mode-btn.active {
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+    }
+
+    .active-goal-select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+
+    .timer-ring-wrap {
+      position: relative;
+      width: 224px;
+      height: 224px;
+      margin: 6px auto 16px;
+      display: grid;
+      place-items: center;
+    }
+
+    .timer-ring-wrap svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform: rotate(-90deg);
+    }
+
+    .ring-bg { fill: none; stroke: var(--surface-2); stroke-width: 10; }
+    .ring-fg {
+      fill: none;
+      stroke: var(--primary);
+      stroke-width: 10;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 0.35s linear, stroke 0.2s;
+    }
+
+    .timer-center { text-align: center; z-index: 1; }
+    .timer-digits {
+      font-size: 2.35rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+    }
+    .timer-hint { font-size: 0.78rem; color: var(--text-muted); margin-top: 2px; }
+
+    .presets-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+
+    .preset-chip {
+      padding: 6px 10px;
+      min-height: 36px;
+      font-size: 0.8rem;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border-color: transparent;
+    }
+
+    .preset-chip.smart {
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+
+    .custom-min-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .custom-min-row input {
+      flex: 1;
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 16px;
+    }
+
+    .timer-controls {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr 1fr;
+      gap: 8px;
+    }
+
+    .lockscreen-note {
+      margin-top: 12px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-size: 0.76rem;
+      line-height: 1.35;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .timer-telemetry {
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      font-size: 0.82rem;
+    }
+
+    .tele-box {
+      background: var(--surface-2);
+      padding: 10px 12px;
+      border-radius: 10px;
+    }
+    .tele-box span { display: block; color: var(--text-muted); font-size: 0.74rem; }
+    .tele-box strong { font-size: 0.96rem; }
+
+    /* Goals Column */
+    .goals-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .filter-tabs { display: flex; gap: 6px; }
+    .filter-tab { min-height: 36px; padding: 6px 12px; font-size: 0.82rem; }
+    .filter-tab.active {
+      background: var(--primary-soft);
+      color: var(--primary);
+      border-color: var(--primary);
+    }
+
+    .goals-list { display: flex; flex-direction: column; gap: 14px; }
+
+    .goal-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+      transition: border-color 0.2s;
+    }
+
+    .goal-card.selected { border-color: var(--primary); border-width: 2px; padding: 17px; }
+
+    .goal-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+
+    .goal-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .color-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+    .goal-title { font-size: 1.06rem; font-weight: 700; }
+
+    .pill {
+      font-size: 0.74rem;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 99px;
+      background: var(--surface-2);
+      color: var(--text-muted);
+    }
+    .pill.ok { background: var(--success-soft); color: var(--success); }
+    .pill.warn { background: var(--danger-soft); color: var(--danger); }
+    .pill.done { background: var(--primary-soft); color: var(--primary); }
+
+    .goal-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+    .icon-btn { padding: 6px 10px; min-height: 36px; font-size: 0.8rem; }
+
+    .progress-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .bar-track {
+      height: 9px;
+      background: var(--surface-2);
+      border-radius: 99px;
+      overflow: hidden;
+      margin-bottom: 12px;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 99px;
+      transition: width 0.3s ease;
+    }
+
+    .pace-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 8px;
+      background: var(--surface-2);
+      padding: 11px 12px;
+      border-radius: 12px;
+      font-size: 0.81rem;
+    }
+
+    .pace-item span { display: block; color: var(--text-muted); font-size: 0.73rem; }
+    .pace-item strong { font-weight: 700; }
+
+    .cap-meter {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--border);
+    }
+
+    .cap-meter-top {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      margin-bottom: 5px;
+    }
+
+    .cap-bar-track {
+      height: 6px;
+      background: var(--surface-2);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      width: 100%;
+      max-width: 480px;
+      max-height: 90vh;
+      overflow-y: auto;
+      padding: 22px;
+      box-shadow: 0 20px 45px rgba(0,0,0,0.25);
+    }
+
+    .modal h2 { font-size: 1.15rem; margin-bottom: 14px; }
+    .form-group { margin-bottom: 13px; }
+    .form-group label { display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 5px; color: var(--text-muted); }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+    .form-group input, .form-group select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 16px;
+    }
+
+    .quick-dates { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+    .quick-dates button { min-height: 32px; padding: 4px 9px; font-size: 0.76rem; }
+
+    .color-swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+    .swatch {
+      width: 30px;
+      height: 30px;
+      min-height: 30px;
+      border-radius: 50%;
+      padding: 0;
+      border: 2px solid transparent;
+    }
+    .swatch.active { border-color: var(--text); transform: scale(1.1); }
+
+    .preview-banner {
+      background: var(--primary-soft);
+      color: var(--primary);
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      margin-bottom: 14px;
+    }
+
+    .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+    /* Toast & Confetti */
+    .toast {
+      position: fixed;
+      bottom: calc(20px + env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: #0f172a;
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 99px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+      z-index: 100;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    #confettiCanvas {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 90;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 40px 20px;
+      color: var(--text-muted);
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="confettiCanvas"></canvas>
+
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+        </div>
+        <div>
+          <h1>FocusGoal</h1>
+          <span>Target Timer & Daily Pace Planner</span>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <span id="offlineBadge" class="offline-pill">Offline Mode</span>
+        <button id="installBtn" class="btn-primary" style="display:none;">Install App</button>
+        <button id="undoBtn" title="Undo (Ctrl+Z)" disabled>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+          Undo <span id="undoCount" class="badge-count">0</span>
+        </button>
+        <button id="redoBtn" title="Redo (Ctrl+Y)" disabled>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
+          Redo <span id="redoCount" class="badge-count">0</span>
+        </button>
+        <button id="globalCapBtn">Daily Limit</button>
+        <button id="themeBtn" aria-label="Toggle Theme">Dark Mode</button>
+        <button id="newGoalBtn" class="btn-primary">+ New Goal</button>
+      </div>
+    </header>
+
+    <!-- Summary Stats -->
+    <section class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">Logged Today</div>
+        <div class="stat-value" id="statToday">0m</div>
+        <div class="stat-sub" id="statGlobalCapSub">No overall daily limit set</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Combined Daily Pace Needed</div>
+        <div class="stat-value" id="statDailyPace">0m / day</div>
+        <div class="stat-sub">To finish all active goals on time</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Overall Completion</div>
+        <div class="stat-value" id="statOverallPct">0%</div>
+        <div class="stat-sub" id="statHoursFraction">0h / 0h completed</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Active Goals</div>
+        <div class="stat-value" id="statActiveCount">0</div>
+        <div class="stat-sub" id="statCompletedCount">0 completed</div>
+      </div>
+    </section>
+
+    <!-- Main Workspace -->
+    <main class="main-grid">
+      <!-- Left: Focus Timer -->
+      <section class="card timer-panel">
+        <div class="mode-switch">
+          <button id="modeCountdown" class="mode-btn active">Countdown</button>
+          <button id="modeStopwatch" class="mode-btn">Stopwatch</button>
+        </div>
+
+        <select id="goalSelect" class="active-goal-select" aria-label="Select active goal"></select>
+
+        <div class="timer-ring-wrap">
+          <svg viewBox="0 0 220 220">
+            <circle class="ring-bg" cx="110" cy="110" r="98"></circle>
+            <circle id="ringProgress" class="ring-fg" cx="110" cy="110" r="98" stroke-dasharray="615.75" stroke-dashoffset="0"></circle>
+          </svg>
+          <div class="timer-center">
+            <div id="timerDisplay" class="timer-digits">25:00</div>
+            <div id="timerStatusText" class="timer-hint">Ready to focus</div>
+          </div>
+        </div>
+
+        <div id="countdownPresets">
+          <div class="presets-row">
+            <button class="preset-chip" data-min="15">15m</button>
+            <button class="preset-chip" data-min="25">25m</button>
+            <button class="preset-chip" data-min="45">45m</button>
+            <button class="preset-chip" data-min="60">60m</button>
+            <button id="syncPaceBtn" class="preset-chip smart" title="Set timer to remaining time needed for today's daily pace">Left for Pace</button>
+            <button id="syncCapBtn" class="preset-chip smart" title="Set timer to remaining time in today's daily limit">Left in Limit</button>
+          </div>
+          <div class="custom-min-row">
+            <input id="customMinutesInput" type="number" inputmode="numeric" min="1" max="600" placeholder="Custom minutes..." />
+            <button id="setCustomMinBtn">Set</button>
+          </div>
+        </div>
+
+        <div class="timer-controls">
+          <button id="startPauseBtn" class="btn-primary">Start Timer</button>
+          <button id="saveSessionBtn" class="btn-success">Save Time</button>
+          <button id="resetTimerBtn">Reset</button>
+        </div>
+
+        <div class="lockscreen-note">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span>Lock-screen & notification controls active when running: <strong>Play/Pause</strong>, <strong>Prev</strong> (Reset), <strong>Next</strong> (Save).</span>
+        </div>
+
+        <div class="timer-telemetry" id="timerTelemetry">
+          <div class="tele-box">
+            <span>Daily Pace Needed</span>
+            <strong id="telePace">—</strong>
+          </div>
+          <div class="tele-box">
+            <span>Today's Progress / Limit</span>
+            <strong id="teleCap">—</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Goals List -->
+      <section>
+        <div class="goals-toolbar">
+          <div class="filter-tabs">
+            <button class="filter-tab active" data-filter="all">All</button>
+            <button class="filter-tab" data-filter="active">Active</button>
+            <button class="filter-tab" data-filter="completed">Completed</button>
+          </div>
+          <span style="font-size:0.8rem;color:var(--text-muted);" id="todayDateLabel"></span>
+        </div>
+
+        <div id="goalsContainer" class="goals-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Goal Add/Edit Modal -->
+  <div id="goalModal" class="modal-backdrop">
+    <div class="modal">
+      <h2 id="goalModalTitle">New Goal</h2>
+      <form id="goalForm">
+        <input type="hidden" id="editGoalId" />
+        <div class="form-group">
+          <label for="goalTitleInput">Goal Name</label>
+          <input id="goalTitleInput" type="text" required placeholder="e.g., Direct Tax Revision, Chess Opening Prep" />
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="goalHoursInput">Total Goal Hours</label>
+            <input id="goalHoursInput" type="number" inputmode="numeric" min="0" max="5000" value="20" required />
+          </div>
+          <div class="form-group">
+            <label for="goalMinsInput">Extra Minutes</label>
+            <input id="goalMinsInput" type="number" inputmode="numeric" min="0" max="59" value="0" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="goalDeadlineInput">Target Date</label>
+          <input id="goalDeadlineInput" type="date" required />
+          <div class="quick-dates">
+            <button type="button" data-days="7">+7 days</button>
+            <button type="button" data-days="14">+14 days</button>
+            <button type="button" data-days="30">+30 days</button>
+            <button type="button" data-days="60">+60 days</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--text);">
+            <input id="enableGoalCap" type="checkbox" style="width:18px;height:18px;" />
+            Set a Daily Limit for this goal
+          </label>
+        </div>
+
+        <div id="goalCapFields" class="form-row" style="display:none;">
+          <div class="form-group">
+            <label for="capHoursInput">Daily Limit (Hours)</label>
+            <input id="capHoursInput" type="number" inputmode="numeric" min="0" max="24" value="2" />
+          </div>
+          <div class="form-group">
+            <label for="capMinsInput">Daily Limit (Minutes)</label>
+            <input id="capMinsInput" type="number" inputmode="numeric" min="0" max="59" value="0" />
+          </div>
+        </div>
+
+        <div id="modalPacePreview" class="preview-banner">Daily pace preview</div>
+
+        <div class="form-group">
+          <label>Accent Color</label>
+          <div class="color-swatches" id="colorSwatches"></div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="cancelGoalModal">Cancel</button>
+          <button type="submit" class="btn-primary">Save Goal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Global Daily Limit Modal -->
+  <div id="globalCapModal" class="modal-backdrop">
+    <div class="modal">
+      <h2>Overall Daily Limit</h2>
+      <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:14px;">
+        Set a maximum total focus time per day across all goals combined. Leave at 0 to disable.
+      </p>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="globalCapHours">Hours per day</label>
+          <input id="globalCapHours" type="number" inputmode="numeric" min="0" max="24" value="0" />
+        </div>
+        <div class="form-group">
+          <label for="globalCapMins">Minutes per day</label>
+          <input id="globalCapMins" type="number" inputmode="numeric" min="0" max="59" value="0" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="cancelGlobalCap">Cancel</button>
+        <button type="button" id="saveGlobalCap" class="btn-primary">Save Limit</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    (function () {
+      // Safe Storage Wrapper (prevents SecurityError in restricted viewers/iframes)
+      const memoryFallback = {};
+      const safeStore = {
+        get(key) {
+          try { return window.localStorage.getItem(key); } catch (e) { return memoryFallback[key] || null; }
+        },
+        set(key, val) {
+          try { window.localStorage.setItem(key, val); } catch (e) { memoryFallback[key] = val; }
+        }
+      };
+
+      const STORAGE_KEY = "focusgoal_data_v1";
+      const COLORS = ["#2563eb", "#10b981", "#8b5cf6", "#f59e0b", "#ec4899", "#06b6d4", "#ef4444"];
+
+      function todayStr() {
+        const d = new Date();
+        return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+      }
+
+      function addDaysStr(days) {
+        const d = new Date();
+        d.setDate(d.getDate() + days);
+        return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+      }
+
+      function daysUntil(dateStr) {
+        if (!dateStr) return 1;
+        const now = new Date();
+        const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const parts = dateStr.split("-").map(Number);
+        const target = new Date(parts[0], parts[1] - 1, parts[2]);
+        const diff = Math.round((target - todayMidnight) / 86400000) + 1;
+        return Math.max(1, diff);
+      }
+
+      function formatDuration(sec) {
+        sec = Math.max(0, Math.round(sec));
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        if (h > 0 && m > 0) return h + "h " + m + "m";
+        if (h > 0) return h + "h";
+        return m + "m";
+      }
+
+      function formatClock(sec) {
+        sec = Math.max(0, Math.floor(sec));
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        const s = sec % 60;
+        if (h > 0) {
+          return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+        }
+        return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+      }
+
+      // =========================================================================
+      // SILENT AUDIO ANCHOR + MEDIA SESSION LOCK-SCREEN / NOTIFICATION CONTROLS
+      // =========================================================================
+      let silentAudio = null;
+      let appIconPngUrl = "";
+
+      function createSilentWavDataUrl(durationSec = 2, sampleRate = 8000) {
+        const numSamples = durationSec * sampleRate;
+        const dataSize = numSamples * 2;
+        const buffer = new ArrayBuffer(44 + dataSize);
+        const view = new DataView(buffer);
+
+        function writeStr(offset, str) {
+          for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+        }
+
+        writeStr(0, "RIFF");
+        view.setUint32(4, 36 + dataSize, true);
+        writeStr(8, "WAVE");
+        writeStr(12, "fmt ");
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true); // PCM
+        view.setUint16(22, 1, true); // Mono
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * 2, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        writeStr(36, "data");
+        view.setUint32(40, dataSize, true);
+        // Samples default to 0 (digital silence)
+
+        const bytes = new Uint8Array(buffer);
+        let binary = "";
+        for (let i = 0; i < bytes.byteLength; i++) {
+          binary += String.fromCharCode(bytes[i]);
+        }
+        return "data:audio/wav;base64," + btoa(binary);
+      }
+
+      function initMediaSession() {
+        try {
+          silentAudio = new Audio(createSilentWavDataUrl(2, 8000));
+          silentAudio.loop = true;
+          silentAudio.volume = 0.01;
+          silentAudio.setAttribute("playsinline", "");
+        } catch (e) {}
+
+        if ("mediaSession" in navigator) {
+          try {
+            navigator.mediaSession.setActionHandler("play", () => {
+              if (!timer.running) startTimer();
+            });
+            navigator.mediaSession.setActionHandler("pause", () => {
+              if (timer.running) pauseTimer();
+            });
+            navigator.mediaSession.setActionHandler("stop", () => {
+              resetTimer();
+            });
+            navigator.mediaSession.setActionHandler("previoustrack", () => {
+              resetTimer();
+              showToast("Timer reset from lock screen");
+            });
+            navigator.mediaSession.setActionHandler("nexttrack", () => {
+              saveCurrentTimerSession();
+            });
+          } catch (e) {}
+        }
+      }
+
+      function startSilentAudioAnchor() {
+        if (!silentAudio) return;
+        try {
+          const playPromise = silentAudio.play();
+          if (playPromise && typeof playPromise.catch === "function") {
+            playPromise.catch(() => {});
+          }
+        } catch (e) {}
+      }
+
+      function pauseSilentAudioAnchor() {
+        if (!silentAudio) return;
+        try {
+          silentAudio.pause();
+        } catch (e) {}
+      }
+
+      function syncMediaSessionMetadata(forceUpdate = false) {
+        if (!("mediaSession" in navigator)) return;
+        try {
+          const activeGoal = state.goals.find(g => g.id === state.selectedGoalId);
+          const goalTitle = activeGoal ? activeGoal.title : "FocusGoal Session";
+          const modeLabel = timer.mode === "countdown"
+            ? "Countdown • " + formatClock(timer.remainingSec) + " left"
+            : "Stopwatch • " + formatClock(timer.elapsedSec) + " elapsed";
+
+          navigator.mediaSession.playbackState = timer.running ? "playing" : "paused";
+
+          if (forceUpdate || !navigator.mediaSession.metadata) {
+            const artwork = appIconPngUrl
+              ? [{ src: appIconPngUrl, sizes: "180x180", type: "image/png" }]
+              : [];
+            navigator.mediaSession.metadata = new MediaMetadata({
+              title: goalTitle,
+              artist: modeLabel,
+              album: "FocusGoal • Prev: Reset | Next: Save",
+              artwork: artwork
+            });
+          }
+
+          if (typeof navigator.mediaSession.setPositionState === "function") {
+            if (timer.mode === "countdown" && timer.durationSec > 0) {
+              const pos = Math.min(timer.durationSec, Math.max(0, timer.durationSec - timer.remainingSec));
+              navigator.mediaSession.setPositionState({
+                duration: timer.durationSec,
+                playbackRate: timer.running ? 1.0 : 0.0,
+                position: pos
+              });
+            } else {
+              const cycleDuration = 3600;
+              const cyclePos = timer.elapsedSec % cycleDuration;
+              navigator.mediaSession.setPositionState({
+                duration: cycleDuration,
+                playbackRate: timer.running ? 1.0 : 0.0,
+                position: cyclePos
+              });
+            }
+          }
+        } catch (e) {}
+      }
+
+      // Default Initial State
+      const defaultState = {
+        theme: "light",
+        filter: "all",
+        globalDailyCapSec: 0,
+        selectedGoalId: "g1",
+        goals: [
+          {
+            id: "g1",
+            title: "Complete Core Study Syllabus",
+            targetSec: 30 * 3600,
+            loggedSec: 6 * 3600,
+            deadline: addDaysStr(14),
+            dailyCapSec: 2 * 3600,
+            color: "#2563eb",
+            dailyLogs: {}
+          },
+          {
+            id: "g2",
+            title: "Practice Mock Tests & Review",
+            targetSec: 15 * 3600,
+            loggedSec: 3 * 3600,
+            deadline: addDaysStr(10),
+            dailyCapSec: 90 * 60,
+            color: "#10b981",
+            dailyLogs: {}
+          }
+        ]
+      };
+
+      function loadState() {
+        try {
+          const raw = safeStore.get(STORAGE_KEY);
+          if (!raw) return JSON.parse(JSON.stringify(defaultState));
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed.goals)) parsed.goals = [];
+          return Object.assign(JSON.parse(JSON.stringify(defaultState)), parsed);
+        } catch (e) {
+          return JSON.parse(JSON.stringify(defaultState));
+        }
+      }
+
+      let state = loadState();
+      let undoStack = [];
+      let redoStack = [];
+      const MAX_HISTORY = 40;
+
+      // Timer Runtime State (wall-clock anchored so background throttling stays accurate)
+      let timer = {
+        mode: "countdown", // 'countdown' | 'stopwatch'
+        durationSec: 25 * 60,
+        remainingSec: 25 * 60,
+        elapsedSec: 0,
+        running: false,
+        intervalId: null,
+        lastTickMs: 0
+      };
+
+      function saveState() {
+        safeStore.set(STORAGE_KEY, JSON.stringify(state));
+      }
+
+      function pushHistory(label) {
+        undoStack.push({
+          label: label,
+          snapshot: JSON.stringify({
+            goals: state.goals,
+            globalDailyCapSec: state.globalDailyCapSec,
+            selectedGoalId: state.selectedGoalId
+          })
+        });
+        if (undoStack.length > MAX_HISTORY) undoStack.shift();
+        redoStack = [];
+        updateHistoryButtons();
+      }
+
+      function undo() {
+        if (!undoStack.length) return;
+        pauseTimer();
+        const entry = undoStack.pop();
+        redoStack.push({
+          label: entry.label,
+          snapshot: JSON.stringify({
+            goals: state.goals,
+            globalDailyCapSec: state.globalDailyCapSec,
+            selectedGoalId: state.selectedGoalId
+          })
+        });
+        const data = JSON.parse(entry.snapshot);
+        state.goals = data.goals;
+        state.globalDailyCapSec = data.globalDailyCapSec;
+        state.selectedGoalId = data.selectedGoalId;
+        saveState();
+        renderAll();
+        showToast("Undid: " + entry.label);
+      }
+
+      function redo() {
+        if (!redoStack.length) return;
+        pauseTimer();
+        const entry = redoStack.pop();
+        undoStack.push({
+          label: entry.label,
+          snapshot: JSON.stringify({
+            goals: state.goals,
+            globalDailyCapSec: state.globalDailyCapSec,
+            selectedGoalId: state.selectedGoalId
+          })
+        });
+        const data = JSON.parse(entry.snapshot);
+        state.goals = data.goals;
+        state.globalDailyCapSec = data.globalDailyCapSec;
+        state.selectedGoalId = data.selectedGoalId;
+        saveState();
+        renderAll();
+        showToast("Redid: " + entry.label);
+      }
+
+      function updateHistoryButtons() {
+        const undoBtn = document.getElementById("undoBtn");
+        const redoBtn = document.getElementById("redoBtn");
+        document.getElementById("undoCount").textContent = undoStack.length;
+        document.getElementById("redoCount").textContent = redoStack.length;
+        undoBtn.disabled = undoStack.length === 0;
+        redoBtn.disabled = redoStack.length === 0;
+        undoBtn.title = undoStack.length ? "Undo: " + undoStack[undoStack.length - 1].label : "Nothing to undo";
+        redoBtn.title = redoStack.length ? "Redo: " + redoStack[redoStack.length - 1].label : "Nothing to redo";
+      }
+
+      // Toast Notification
+      let toastTimeout;
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => el.classList.remove("show"), 2600);
+      }
+
+      // Gentle Web Audio Chime
+      function playChime() {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          const ctx = new AudioCtx();
+          [523.25, 659.25, 783.99].forEach((freq, i) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.value = freq;
+            gain.gain.setValueAtTime(0.08, ctx.currentTime + i * 0.12);
+            gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + i * 0.12 + 0.6);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(ctx.currentTime + i * 0.12);
+            osc.stop(ctx.currentTime + i * 0.12 + 0.65);
+          });
+        } catch (e) {}
+      }
+
+      // Lightweight Confetti Burst
+      function launchConfetti() {
+        const canvas = document.getElementById("confettiCanvas");
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        const pieces = Array.from({ length: 70 }, () => ({
+          x: Math.random() * canvas.width,
+          y: -20 - Math.random() * 100,
+          r: 4 + Math.random() * 5,
+          dx: (Math.random() - 0.5) * 4,
+          dy: 3 + Math.random() * 4,
+          color: COLORS[Math.floor(Math.random() * COLORS.length)]
+        }));
+        let frames = 0;
+        function step() {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          pieces.forEach(p => {
+            p.x += p.dx;
+            p.y += p.dy;
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+            ctx.fill();
+          });
+          frames++;
+          if (frames < 110) requestAnimationFrame(step);
+          else ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+        requestAnimationFrame(step);
+      }
+
+      // Goal Calculations
+      function getGoalMetrics(g) {
+        const today = todayStr();
+        const todayLogged = (g.dailyLogs && g.dailyLogs[today]) || 0;
+        const remainingTotal = Math.max(0, g.targetSec - g.loggedSec);
+        const daysLeft = daysUntil(g.deadline);
+        const dailyPaceSec = remainingTotal > 0 ? Math.ceil(remainingTotal / daysLeft) : 0;
+        const overCap = g.dailyCapSec > 0 && dailyPaceSec > g.dailyCapSec;
+        const extraDaysNeeded = (g.dailyCapSec > 0 && remainingTotal > 0)
+          ? Math.max(0, Math.ceil(remainingTotal / g.dailyCapSec) - daysLeft)
+          : 0;
+        const pct = g.targetSec > 0 ? Math.min(100, Math.round((g.loggedSec / g.targetSec) * 100)) : 100;
+        return {
+          todayLogged,
+          remainingTotal,
+          daysLeft,
+          dailyPaceSec,
+          overCap,
+          extraDaysNeeded,
+          pct,
+          isDone: g.loggedSec >= g.targetSec && g.targetSec > 0
+        };
+      }
+
+      function logTimeToGoal(goalId, seconds, actionLabel) {
+        const g = state.goals.find(item => item.id === goalId);
+        if (!g || seconds <= 0) return;
+        pushHistory(actionLabel || ("Log " + formatDuration(seconds)));
+        const wasDone = g.loggedSec >= g.targetSec;
+        const today = todayStr();
+        if (!g.dailyLogs) g.dailyLogs = {};
+        const prevToday = g.dailyLogs[today] || 0;
+
+        g.loggedSec += seconds;
+        g.dailyLogs[today] = prevToday + seconds;
+        saveState();
+        renderAll();
+
+        if (!wasDone && g.loggedSec >= g.targetSec) {
+          playChime();
+          launchConfetti();
+          showToast("Goal Reached: " + g.title + "!");
+        } else if (g.dailyCapSec > 0 && prevToday < g.dailyCapSec && g.dailyLogs[today] >= g.dailyCapSec) {
+          playChime();
+          showToast("Daily limit reached for " + g.title);
+        } else {
+          showToast("Saved " + formatDuration(seconds) + " to " + g.title);
+        }
+      }
+
+      // Timer Controls
+      function updateTimerUI() {
+        const display = document.getElementById("timerDisplay");
+        const ring = document.getElementById("ringProgress");
+        const status = document.getElementById("timerStatusText");
+        const btn = document.getElementById("startPauseBtn");
+        const circumference = 615.75;
+
+        if (timer.mode === "countdown") {
+          display.textContent = formatClock(timer.remainingSec);
+          const ratio = timer.durationSec > 0 ? timer.remainingSec / timer.durationSec : 0;
+          ring.style.strokeDashoffset = circumference * (1 - ratio);
+        } else {
+          display.textContent = formatClock(timer.elapsedSec);
+          const cycle = (timer.elapsedSec % 3600) / 3600;
+          ring.style.strokeDashoffset = circumference * (1 - cycle);
+        }
+
+        btn.textContent = timer.running ? "Pause" : "Start Timer";
+        status.textContent = timer.running
+          ? (timer.mode === "countdown" ? "Focusing..." : "Counting up...")
+          : "Ready to focus";
+      }
+
+      function tickTimer() {
+        if (!timer.running) return;
+        const now = Date.now();
+        const deltaSec = Math.floor((now - timer.lastTickMs) / 1000);
+        if (deltaSec < 1) return;
+        timer.lastTickMs += deltaSec * 1000;
+
+        if (timer.mode === "countdown") {
+          const step = Math.min(timer.remainingSec, deltaSec);
+          timer.remainingSec -= step;
+          timer.elapsedSec += step;
+          if (timer.remainingSec <= 0) {
+            const logged = timer.elapsedSec || timer.durationSec;
+            pauseTimer();
+            timer.remainingSec = timer.durationSec;
+            timer.elapsedSec = 0;
+            updateTimerUI();
+            syncMediaSessionMetadata(true);
+            playChime();
+            logTimeToGoal(state.selectedGoalId, logged, "Completed " + formatDuration(logged) + " timer");
+            return;
+          }
+        } else {
+          timer.elapsedSec += deltaSec;
+        }
+        updateTimerUI();
+        syncMediaSessionMetadata(false);
+      }
+
+      function startTimer() {
+        if (timer.running) return;
+        if (!state.goals.length) {
+          showToast("Create a goal first to track your time");
+          return;
+        }
+        if (timer.mode === "countdown" && timer.remainingSec <= 0) {
+          timer.remainingSec = timer.durationSec;
+        }
+        timer.running = true;
+        timer.lastTickMs = Date.now();
+        startSilentAudioAnchor();
+        updateTimerUI();
+        syncMediaSessionMetadata(true);
+        timer.intervalId = setInterval(tickTimer, 500);
+      }
+
+      function pauseTimer() {
+        timer.running = false;
+        clearInterval(timer.intervalId);
+        timer.intervalId = null;
+        pauseSilentAudioAnchor();
+        updateTimerUI();
+        syncMediaSessionMetadata(true);
+      }
+
+      function resetTimer() {
+        pauseTimer();
+        timer.remainingSec = timer.durationSec;
+        timer.elapsedSec = 0;
+        updateTimerUI();
+        syncMediaSessionMetadata(true);
+      }
+
+      function saveCurrentTimerSession() {
+        const secToSave = timer.elapsedSec;
+        if (secToSave < 5) {
+          showToast("Run the timer for at least a few seconds first");
+          return;
+        }
+        pauseTimer();
+        timer.remainingSec = timer.durationSec;
+        timer.elapsedSec = 0;
+        updateTimerUI();
+        syncMediaSessionMetadata(true);
+        logTimeToGoal(state.selectedGoalId, secToSave, "Logged " + formatDuration(secToSave));
+      }
+
+      function setCountdownMinutes(mins) {
+        mins = Math.max(1, Math.min(600, Math.round(mins)));
+        pauseTimer();
+        timer.mode = "countdown";
+        timer.durationSec = mins * 60;
+        timer.remainingSec = mins * 60;
+        timer.elapsedSec = 0;
+        document.getElementById("modeCountdown").classList.add("active");
+        document.getElementById("modeStopwatch").classList.remove("active");
+        document.getElementById("countdownPresets").style.display = "block";
+        updateTimerUI();
+        syncMediaSessionMetadata(true);
+      }
+
+      // Render Functions
+      function renderStats() {
+        let todayTotal = 0;
+        let combinedPace = 0;
+        let totalTarget = 0;
+        let totalLogged = 0;
+        let completedGoals = 0;
+
+        state.goals.forEach(g => {
+          const m = getGoalMetrics(g);
+          todayTotal += m.todayLogged;
+          if (!m.isDone) combinedPace += m.dailyPaceSec;
+          else completedGoals++;
+          totalTarget += g.targetSec;
+          totalLogged += Math.min(g.loggedSec, g.targetSec);
+        });
+
+        document.getElementById("statToday").textContent = formatDuration(todayTotal);
+        if (state.globalDailyCapSec > 0) {
+          const left = Math.max(0, state.globalDailyCapSec - todayTotal);
+          document.getElementById("statGlobalCapSub").textContent =
+            "Daily limit: " + formatDuration(state.globalDailyCapSec) + " (" + formatDuration(left) + " left)";
+        } else {
+          document.getElementById("statGlobalCapSub").textContent = "No overall daily limit set";
+        }
+
+        document.getElementById("statDailyPace").textContent = formatDuration(combinedPace) + " / day";
+        const overallPct = totalTarget > 0 ? Math.round((totalLogged / totalTarget) * 100) : 0;
+        document.getElementById("statOverallPct").textContent = overallPct + "%";
+        document.getElementById("statHoursFraction").textContent =
+          (totalLogged / 3600).toFixed(1) + "h / " + (totalTarget / 3600).toFixed(1) + "h completed";
+
+        document.getElementById("statActiveCount").textContent = state.goals.length - completedGoals;
+        document.getElementById("statCompletedCount").textContent = completedGoals + " completed";
+      }
+
+      function renderTimerGoalDropdown() {
+        const select = document.getElementById("goalSelect");
+        select.innerHTML = "";
+        if (!state.goals.length) {
+          const opt = document.createElement("option");
+          opt.textContent = "No goals yet — click + New Goal";
+          select.appendChild(opt);
+          document.getElementById("telePace").textContent = "—";
+          document.getElementById("teleCap").textContent = "—";
+          return;
+        }
+
+        if (!state.goals.some(g => g.id === state.selectedGoalId)) {
+          state.selectedGoalId = state.goals[0].id;
+        }
+
+        state.goals.forEach(g => {
+          const opt = document.createElement("option");
+          opt.value = g.id;
+          opt.textContent = g.title;
+          if (g.id === state.selectedGoalId) opt.selected = true;
+          select.appendChild(opt);
+        });
+
+        const activeGoal = state.goals.find(g => g.id === state.selectedGoalId);
+        if (activeGoal) {
+          const m = getGoalMetrics(activeGoal);
+          document.getElementById("telePace").textContent = m.isDone ? "Completed" : formatDuration(m.dailyPaceSec) + " / day";
+          document.getElementById("teleCap").textContent = activeGoal.dailyCapSec > 0
+            ? formatDuration(m.todayLogged) + " / " + formatDuration(activeGoal.dailyCapSec)
+            : formatDuration(m.todayLogged) + " (No limit)";
+          document.getElementById("ringProgress").style.stroke = activeGoal.color || "var(--primary)";
+        }
+      }
+
+      function renderGoalsList() {
+        const container = document.getElementById("goalsContainer");
+        container.innerHTML = "";
+
+        const filtered = state.goals.filter(g => {
+          const done = g.loggedSec >= g.targetSec && g.targetSec > 0;
+          if (state.filter === "active") return !done;
+          if (state.filter === "completed") return done;
+          return true;
+        });
+
+        if (!filtered.length) {
+          container.innerHTML = '<div class="empty-state">No goals in this view. Tap <strong>+ New Goal</strong> to add one.</div>';
+          return;
+        }
+
+        filtered.forEach(g => {
+          const m = getGoalMetrics(g);
+          const card = document.createElement("div");
+          card.className = "goal-card" + (g.id === state.selectedGoalId ? " selected" : "");
+
+          let statusBadge = "";
+          if (m.isDone) {
+            statusBadge = '<span class="pill done">Goal Reached</span>';
+          } else if (m.overCap) {
+            statusBadge = '<span class="pill warn">Over Daily Limit (+' + m.extraDaysNeeded + 'd needed)</span>';
+          } else {
+            statusBadge = '<span class="pill ok">On Track</span>';
+          }
+
+          let capSection = "";
+          if (g.dailyCapSec > 0) {
+            const capPct = Math.min(100, Math.round((m.todayLogged / g.dailyCapSec) * 100));
+            const capBarColor = m.todayLogged >= g.dailyCapSec ? "var(--warning)" : g.color;
+            capSection = `
+              <div class="cap-meter">
+                <div class="cap-meter-top">
+                  <span>Today's Limit: <strong>${formatDuration(m.todayLogged)}</strong> / ${formatDuration(g.dailyCapSec)}</span>
+                  <span>${capPct}%</span>
+                </div>
+                <div class="cap-bar-track">
+                  <div class="bar-fill" style="width:${capPct}%;background:${capBarColor};"></div>
+                </div>
+              </div>
+            `;
+          }
+
+          card.innerHTML = `
+            <div class="goal-top">
+              <div>
+                <div class="goal-title-row">
+                  <span class="color-dot" style="background:${g.color};"></span>
+                  <span class="goal-title">${escapeHtml(g.title)}</span>
+                  ${statusBadge}
+                </div>
+                <div style="font-size:0.78rem;color:var(--text-muted);margin-top:3px;">
+                  Target Date: <strong>${g.deadline}</strong> (${m.daysLeft} ${m.daysLeft === 1 ? "day" : "days"} left)
+                </div>
+              </div>
+              <div class="goal-actions">
+                <button class="icon-btn" data-action="select" data-id="${g.id}">Focus</button>
+                <button class="icon-btn" data-action="quick15" data-id="${g.id}">+15m</button>
+                <button class="icon-btn" data-action="edit" data-id="${g.id}">Edit</button>
+                <button class="icon-btn btn-danger-ghost" data-action="delete" data-id="${g.id}">Delete</button>
+              </div>
+            </div>
+
+            <div class="progress-header">
+              <span>${formatDuration(g.loggedSec)} completed of ${formatDuration(g.targetSec)}</span>
+              <strong>${m.pct}%</strong>
+            </div>
+            <div class="bar-track">
+              <div class="bar-fill" style="width:${m.pct}%;background:${g.color};"></div>
+            </div>
+
+            <div class="pace-grid">
+              <div class="pace-item">
+                <span>Daily Pace Needed</span>
+                <strong>${m.isDone ? "Done" : formatDuration(m.dailyPaceSec) + " / day"}</strong>
+              </div>
+              <div class="pace-item">
+                <span>Remaining Time</span>
+                <strong>${formatDuration(m.remainingTotal)}</strong>
+              </div>
+              <div class="pace-item">
+                <span>Daily Limit</span>
+                <strong>${g.dailyCapSec > 0 ? formatDuration(g.dailyCapSec) + " / day" : "No limit"}</strong>
+              </div>
+            </div>
+            ${capSection}
+          `;
+
+          container.appendChild(card);
+        });
+      }
+
+      function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, s => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[s]));
+      }
+
+      function applyTheme() {
+        document.documentElement.setAttribute("data-theme", state.theme);
+        document.getElementById("themeBtn").textContent = state.theme === "dark" ? "Light Mode" : "Dark Mode";
+      }
+
+      function renderAll() {
+        applyTheme();
+        renderStats();
+        renderTimerGoalDropdown();
+        renderGoalsList();
+        updateTimerUI();
+        updateHistoryButtons();
+        syncMediaSessionMetadata(true);
+      }
+
+      // Modal Helpers
+      let selectedColor = COLORS[0];
+      function renderColorSwatches() {
+        const wrap = document.getElementById("colorSwatches");
+        wrap.innerHTML = "";
+        COLORS.forEach(c => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "swatch" + (c === selectedColor ? " active" : "");
+          btn.style.background = c;
+          btn.addEventListener("click", () => {
+            selectedColor = c;
+            renderColorSwatches();
+          });
+          wrap.appendChild(btn);
+        });
+      }
+
+      function updateModalPacePreview() {
+        const hrs = parseInt(document.getElementById("goalHoursInput").value, 10) || 0;
+        const mins = parseInt(document.getElementById("goalMinsInput").value, 10) || 0;
+        const deadline = document.getElementById("goalDeadlineInput").value;
+        const capEnabled = document.getElementById("enableGoalCap").checked;
+        const capH = parseInt(document.getElementById("capHoursInput").value, 10) || 0;
+        const capM = parseInt(document.getElementById("capMinsInput").value, 10) || 0;
+
+        const editId = document.getElementById("editGoalId").value;
+        const existing = state.goals.find(g => g.id === editId);
+        const alreadyLogged = existing ? existing.loggedSec : 0;
+
+        const totalSec = Math.max(60, (hrs * 60 + mins) * 60);
+        const remSec = Math.max(0, totalSec - alreadyLogged);
+        const dLeft = daysUntil(deadline);
+        const paceSec = Math.ceil(remSec / dLeft);
+        const capSec = capEnabled ? (capH * 60 + capM) * 60 : 0;
+
+        let text = "Daily pace needed: " + formatDuration(paceSec) + "/day across " + dLeft + " days";
+        if (capSec > 0 && paceSec > capSec) {
+          text += " (Exceeds daily limit of " + formatDuration(capSec) + ")";
+        }
+        document.getElementById("modalPacePreview").textContent = text;
+      }
+
+      function openGoalModal(goalToEdit) {
+        const modal = document.getElementById("goalModal");
+        if (goalToEdit) {
+          document.getElementById("goalModalTitle").textContent = "Edit Goal";
+          document.getElementById("editGoalId").value = goalToEdit.id;
+          document.getElementById("goalTitleInput").value = goalToEdit.title;
+          document.getElementById("goalHoursInput").value = Math.floor(goalToEdit.targetSec / 3600);
+          document.getElementById("goalMinsInput").value = Math.floor((goalToEdit.targetSec % 3600) / 60);
+          document.getElementById("goalDeadlineInput").value = goalToEdit.deadline;
+          const hasCap = goalToEdit.dailyCapSec > 0;
+          document.getElementById("enableGoalCap").checked = hasCap;
+          document.getElementById("goalCapFields").style.display = hasCap ? "grid" : "none";
+          document.getElementById("capHoursInput").value = hasCap ? Math.floor(goalToEdit.dailyCapSec / 3600) : 2;
+          document.getElementById("capMinsInput").value = hasCap ? Math.floor((goalToEdit.dailyCapSec % 3600) / 60) : 0;
+          selectedColor = goalToEdit.color || COLORS[0];
+        } else {
+          document.getElementById("goalModalTitle").textContent = "New Goal";
+          document.getElementById("editGoalId").value = "";
+          document.getElementById("goalTitleInput").value = "";
+          document.getElementById("goalHoursInput").value = 20;
+          document.getElementById("goalMinsInput").value = 0;
+          document.getElementById("goalDeadlineInput").value = addDaysStr(14);
+          document.getElementById("enableGoalCap").checked = false;
+          document.getElementById("goalCapFields").style.display = "none";
+          document.getElementById("capHoursInput").value = 2;
+          document.getElementById("capMinsInput").value = 0;
+          selectedColor = COLORS[state.goals.length % COLORS.length];
+        }
+        renderColorSwatches();
+        updateModalPacePreview();
+        modal.classList.add("open");
+      }
+
+      // Event Wiring
+      document.getElementById("themeBtn").addEventListener("click", () => {
+        state.theme = state.theme === "dark" ? "light" : "dark";
+        saveState();
+        applyTheme();
+      });
+
+      document.getElementById("undoBtn").addEventListener("click", undo);
+      document.getElementById("redoBtn").addEventListener("click", redo);
+
+      document.addEventListener("keydown", e => {
+        if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+          e.preventDefault();
+          if (e.shiftKey) redo(); else undo();
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+          e.preventDefault();
+          redo();
+        }
+      });
+
+      document.getElementById("modeCountdown").addEventListener("click", () => {
+        pauseTimer();
+        timer.mode = "countdown";
+        timer.remainingSec = timer.durationSec;
+        timer.elapsedSec = 0;
+        document.getElementById("modeCountdown").classList.add("active");
+        document.getElementById("modeStopwatch").classList.remove("active");
+        document.getElementById("countdownPresets").style.display = "block";
+        updateTimerUI();
+        syncMediaSessionMetadata(true);
+      });
+
+      document.getElementById("modeStopwatch").addEventListener("click", () => {
+        pauseTimer();
+        timer.mode = "stopwatch";
+        timer.elapsedSec = 0;
+        document.getElementById("modeStopwatch").classList.add("active");
+        document.getElementById("modeCountdown").classList.remove("active");
+        document.getElementById("countdownPresets").style.display = "none";
+        updateTimerUI();
+        syncMediaSessionMetadata(true);
+      });
+
+      document.getElementById("goalSelect").addEventListener("change", e => {
+        state.selectedGoalId = e.target.value;
+        saveState();
+        renderAll();
+      });
+
+      document.querySelectorAll(".preset-chip[data-min]").forEach(btn => {
+        btn.addEventListener("click", () => setCountdownMinutes(parseInt(btn.dataset.min, 10)));
+      });
+
+      document.getElementById("setCustomMinBtn").addEventListener("click", () => {
+        const val = parseInt(document.getElementById("customMinutesInput").value, 10);
+        if (val > 0) setCountdownMinutes(val);
+      });
+
+      document.getElementById("syncPaceBtn").addEventListener("click", () => {
+        const g = state.goals.find(item => item.id === state.selectedGoalId);
+        if (!g) return;
+        const m = getGoalMetrics(g);
+        const remForPace = Math.max(0, m.dailyPaceSec - m.todayLogged);
+        if (remForPace <= 0) {
+          showToast("Today's daily pace is already complete!");
+          return;
+        }
+        setCountdownMinutes(Math.max(1, Math.ceil(remForPace / 60)));
+        showToast("Timer set to remaining pace (" + formatDuration(remForPace) + ")");
+      });
+
+      document.getElementById("syncCapBtn").addEventListener("click", () => {
+        const g = state.goals.find(item => item.id === state.selectedGoalId);
+        if (!g || g.dailyCapSec <= 0) {
+          showToast("No daily limit set for this goal");
+          return;
+        }
+        const m = getGoalMetrics(g);
+        const remInCap = Math.max(0, g.dailyCapSec - m.todayLogged);
+        if (remInCap <= 0) {
+          showToast("Today's daily limit is already reached!");
+          return;
+        }
+        setCountdownMinutes(Math.max(1, Math.ceil(remInCap / 60)));
+        showToast("Timer set to remaining limit (" + formatDuration(remInCap) + ")");
+      });
+
+      document.getElementById("startPauseBtn").addEventListener("click", () => {
+        if (timer.running) pauseTimer(); else startTimer();
+      });
+
+      document.getElementById("saveSessionBtn").addEventListener("click", saveCurrentTimerSession);
+      document.getElementById("resetTimerBtn").addEventListener("click", resetTimer);
+
+      // Keep UI in sync immediately when returning from lock screen / background tab
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && timer.running) {
+          tickTimer();
+          syncMediaSessionMetadata(true);
+        }
+      });
+
+      // Filter Tabs
+      document.querySelectorAll(".filter-tab").forEach(tab => {
+        tab.addEventListener("click", () => {
+          document.querySelectorAll(".filter-tab").forEach(t => t.classList.remove("active"));
+          tab.classList.add("active");
+          state.filter = tab.dataset.filter;
+          saveState();
+          renderGoalsList();
+        });
+      });
+
+      // Goal Card Actions
+      document.getElementById("goalsContainer").addEventListener("click", e => {
+        const btn = e.target.closest("button[data-action]");
+        if (!btn) return;
+        const id = btn.dataset.id;
+        const action = btn.dataset.action;
+        const goal = state.goals.find(g => g.id === id);
+        if (!goal) return;
+
+        if (action === "select") {
+          state.selectedGoalId = id;
+          saveState();
+          renderAll();
+          showToast("Selected: " + goal.title);
+        } else if (action === "quick15") {
+          logTimeToGoal(id, 15 * 60, "Quick +15m to " + goal.title);
+        } else if (action === "edit") {
+          openGoalModal(goal);
+        } else if (action === "delete") {
+          pushHistory("Delete " + goal.title);
+          state.goals = state.goals.filter(g => g.id !== id);
+          saveState();
+          renderAll();
+          showToast("Deleted " + goal.title);
+        }
+      });
+
+      // Goal Modal Events
+      document.getElementById("newGoalBtn").addEventListener("click", () => openGoalModal(null));
+      document.getElementById("cancelGoalModal").addEventListener("click", () => {
+        document.getElementById("goalModal").classList.remove("open");
+      });
+
+      document.getElementById("enableGoalCap").addEventListener("change", e => {
+        document.getElementById("goalCapFields").style.display = e.target.checked ? "grid" : "none";
+        updateModalPacePreview();
+      });
+
+      ["goalHoursInput", "goalMinsInput", "goalDeadlineInput", "capHoursInput", "capMinsInput"].forEach(id => {
+        document.getElementById(id).addEventListener("input", updateModalPacePreview);
+      });
+
+      document.querySelectorAll(".quick-dates button").forEach(btn => {
+        btn.addEventListener("click", () => {
+          document.getElementById("goalDeadlineInput").value = addDaysStr(parseInt(btn.dataset.days, 10));
+          updateModalPacePreview();
+        });
+      });
+
+      document.getElementById("goalForm").addEventListener("submit", e => {
+        e.preventDefault();
+        const editId = document.getElementById("editGoalId").value;
+        const title = document.getElementById("goalTitleInput").value.trim();
+        const hrs = parseInt(document.getElementById("goalHoursInput").value, 10) || 0;
+        const mins = parseInt(document.getElementById("goalMinsInput").value, 10) || 0;
+        const deadline = document.getElementById("goalDeadlineInput").value || addDaysStr(7);
+        const capEnabled = document.getElementById("enableGoalCap").checked;
+        const capH = parseInt(document.getElementById("capHoursInput").value, 10) || 0;
+        const capM = parseInt(document.getElementById("capMinsInput").value, 10) || 0;
+
+        const targetSec = Math.max(60, (hrs * 60 + mins) * 60);
+        const dailyCapSec = capEnabled ? (capH * 60 + capM) * 60 : 0;
+
+        if (editId) {
+          const existing = state.goals.find(g => g.id === editId);
+          if (existing) {
+            pushHistory("Edit " + existing.title);
+            existing.title = title;
+            existing.targetSec = targetSec;
+            existing.deadline = deadline;
+            existing.dailyCapSec = dailyCapSec;
+            existing.color = selectedColor;
+          }
+          showToast("Goal updated");
+        } else {
+          pushHistory("Create " + title);
+          const newGoal = {
+            id: "g_" + Date.now(),
+            title,
+            targetSec,
+            loggedSec: 0,
+            deadline,
+            dailyCapSec,
+            color: selectedColor,
+            dailyLogs: {}
+          };
+          state.goals.push(newGoal);
+          state.selectedGoalId = newGoal.id;
+          showToast("Goal created");
+        }
+
+        saveState();
+        document.getElementById("goalModal").classList.remove("open");
+        renderAll();
+      });
+
+      // Global Daily Limit Modal
+      document.getElementById("globalCapBtn").addEventListener("click", () => {
+        document.getElementById("globalCapHours").value = Math.floor(state.globalDailyCapSec / 3600);
+        document.getElementById("globalCapMins").value = Math.floor((state.globalDailyCapSec % 3600) / 60);
+        document.getElementById("globalCapModal").classList.add("open");
+      });
+
+      document.getElementById("cancelGlobalCap").addEventListener("click", () => {
+        document.getElementById("globalCapModal").classList.remove("open");
+      });
+
+      document.getElementById("saveGlobalCap").addEventListener("click", () => {
+        const h = parseInt(document.getElementById("globalCapHours").value, 10) || 0;
+        const m = parseInt(document.getElementById("globalCapMins").value, 10) || 0;
+        pushHistory("Update overall daily limit");
+        state.globalDailyCapSec = (h * 60 + m) * 60;
+        saveState();
+        document.getElementById("globalCapModal").classList.remove("open");
+        renderAll();
+        showToast("Overall daily limit saved");
+      });
+
+      // PWA Setup (Manifest + iPad Apple Touch Icon + Offline Service Worker)
+      function initPWA() {
+        try {
+          const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#2563eb"/><circle cx="256" cy="256" r="150" fill="none" stroke="#ffffff" stroke-width="34"/><polyline points="256 168 256 256 316 296" fill="none" stroke="#ffffff" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+          const iconUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(iconSvg);
+
+          // Generate PNG apple-touch-icon & lock-screen Media Session artwork
+          const img = new Image();
+          img.onload = () => {
+            try {
+              const c = document.createElement("canvas");
+              c.width = 180;
+              c.height = 180;
+              c.getContext("2d").drawImage(img, 0, 0, 180, 180);
+              appIconPngUrl = c.toDataURL("image/png");
+              const link = document.createElement("link");
+              link.rel = "apple-touch-icon";
+              link.href = appIconPngUrl;
+              document.head.appendChild(link);
+              syncMediaSessionMetadata(true);
+            } catch (e) {}
+          };
+          img.src = iconUrl;
+
+          const manifest = {
+            name: "FocusGoal — Timer & Target Tracker",
+            short_name: "FocusGoal",
+            start_url: "./",
+            display: "standalone",
+            background_color: "#f8fafc",
+            theme_color: "#2563eb",
+            icons: [{ src: iconUrl, sizes: "512x512", type: "image/svg+xml", purpose: "any maskable" }]
+          };
+          const manifestBlob = new Blob([JSON.stringify(manifest)], { type: "application/manifest+json" });
+          const manifestLink = document.createElement("link");
+          manifestLink.rel = "manifest";
+          manifestLink.href = URL.createObjectURL(manifestBlob);
+          document.head.appendChild(manifestLink);
+
+          if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+            const swCode = `
+              const CACHE = 'focusgoal-v2';
+              self.addEventListener('install', e => {
+                e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./'])).then(() => self.skipWaiting()));
+              });
+              self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+              self.addEventListener('fetch', e => {
+                e.respondWith(fetch(e.request).then(res => {
+                  const copy = res.clone();
+                  caches.open(CACHE).then(c => c.put(e.request, copy));
+                  return res;
+                }).catch(() => caches.match(e.request)));
+              });
+            `;
+            const swBlob = new Blob([swCode], { type: "application/javascript" });
+            navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(() => {});
+          }
+        } catch (e) {}
+      }
+
+      let deferredPrompt = null;
+      window.addEventListener("beforeinstallprompt", e => {
+        e.preventDefault();
+        deferredPrompt = e;
+        document.getElementById("installBtn").style.display = "inline-flex";
+      });
+
+      document.getElementById("installBtn").addEventListener("click", async () => {
+        if (!deferredPrompt) return;
+        deferredPrompt.prompt();
+        await deferredPrompt.userChoice;
+        deferredPrompt = null;
+        document.getElementById("installBtn").style.display = "none";
+      });
+
+      function updateOnlineStatus() {
+        document.getElementById("offlineBadge").classList.toggle("visible", !navigator.onLine);
+      }
+      window.addEventListener("online", updateOnlineStatus);
+      window.addEventListener("offline", updateOnlineStatus);
+
+      // Initialize
+      document.getElementById("todayDateLabel").textContent = "Today: " + todayStr();
+      updateOnlineStatus();
+      initMediaSession();
+      initPWA();
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
