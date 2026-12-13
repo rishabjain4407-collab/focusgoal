@@ -224,7 +224,7 @@ jobs:
           }
           EOF
 
-          # 3. Foreground Service with Native MediaStyle + MediaSession Lock-Screen Player Widget
+          # 3. Foreground Service with Native MediaStyle + MediaSession + Anti-Idle Bluetooth Routing
           cat << 'EOF' > "$PKG_DIR/FocusTimerService.java"
           package com.focusgoal.app;
 
@@ -233,6 +233,7 @@ jobs:
           import android.app.NotificationManager;
           import android.app.PendingIntent;
           import android.app.Service;
+          import android.content.ComponentName;
           import android.content.Intent;
           import android.content.pm.ServiceInfo;
           import android.graphics.Bitmap;
@@ -241,7 +242,6 @@ jobs:
           import android.graphics.Paint;
           import android.graphics.RectF;
           import android.media.AudioAttributes;
-          import android.media.AudioFocusRequest;
           import android.media.AudioFormat;
           import android.media.AudioManager;
           import android.media.AudioTrack;
@@ -249,8 +249,12 @@ jobs:
           import android.media.session.MediaSession;
           import android.media.session.PlaybackState;
           import android.os.Build;
+          import android.os.Handler;
           import android.os.IBinder;
+          import android.os.Looper;
           import android.os.PowerManager;
+          import android.os.SystemClock;
+          import android.view.KeyEvent;
 
           public class FocusTimerService extends Service {
               public static final String CHANNEL_ID = "focusgoal_timer_channel";
@@ -261,79 +265,42 @@ jobs:
               public static final String ACTION_SAVE = "com.focusgoal.app.ACTION_SAVE";
               public static final String ACTION_RESET = "com.focusgoal.app.ACTION_RESET";
 
+              public static volatile boolean isServiceRunning = false;
+
               private MediaSession mediaSession;
               private Bitmap brandArtwork;
               private PowerManager.WakeLock wakeLock;
               private AudioTrack silentAudioTrack;
               private Thread silentAudioThread;
               private volatile boolean keepAudioLoopRunning = false;
-              private AudioManager audioManager;
-              private AudioFocusRequest audioFocusRequest;
-              private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener = focusChange -> {
-                  if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
-                      // Another audio app stopped or paused; immediately reclaim Bluetooth media buttons
-                      reclaimMediaSessionFocus();
+
+              private String lastTitle = "FocusGoal";
+              private String lastBody = "Ready to focus";
+              private boolean lastRunning = false;
+              private long lastDurationMs = 1500000L;
+              private long lastPositionMs = 0L;
+
+              private final Handler heartbeatHandler = new Handler(Looper.getMainLooper());
+              private final Runnable heartbeatRunnable = new Runnable() {
+                  @Override
+                  public void run() {
+                      if (!isServiceRunning) return;
+                      startSilentAudioTrackLoop();
+                      updateMediaSessionState(lastTitle, lastBody, lastRunning, lastDurationMs, lastPositionMs);
+                      heartbeatHandler.postDelayed(this, 20000L);
                   }
               };
 
               @Override
               public void onCreate() {
                   super.onCreate();
-                  audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+                  isServiceRunning = true;
                   createNotificationChannel();
                   brandArtwork = createBrandBitmap();
                   initMediaSession();
                   acquireServiceWakeLock();
-                  requestMediaAudioFocus();
                   startSilentAudioTrackLoop();
-              }
-
-              private void requestMediaAudioFocus() {
-                  if (audioManager == null) return;
-                  try {
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                          if (audioFocusRequest == null) {
-                              AudioAttributes attrs = new AudioAttributes.Builder()
-                                  .setUsage(AudioAttributes.USAGE_MEDIA)
-                                  .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                                  .build();
-                              audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                                  .setAudioAttributes(attrs)
-                                  .setWillPauseWhenDucked(false)
-                                  .setAcceptsDelayedFocusGain(true)
-                                  .setOnAudioFocusChangeListener(audioFocusChangeListener)
-                                  .build();
-                          }
-                          audioManager.requestAudioFocus(audioFocusRequest);
-                      } else {
-                          audioManager.requestAudioFocus(
-                              audioFocusChangeListener,
-                              AudioManager.STREAM_MUSIC,
-                              AudioManager.AUDIOFOCUS_GAIN
-                          );
-                      }
-                  } catch (Exception ignored) {}
-              }
-
-              private void abandonMediaAudioFocus() {
-                  if (audioManager == null) return;
-                  try {
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
-                          audioManager.abandonAudioFocusRequest(audioFocusRequest);
-                      } else {
-                          audioManager.abandonAudioFocus(audioFocusChangeListener);
-                      }
-                  } catch (Exception ignored) {}
-              }
-
-              private void reclaimMediaSessionFocus() {
-                  try {
-                      startSilentAudioTrackLoop();
-                      if (mediaSession != null) {
-                          mediaSession.setActive(false);
-                          mediaSession.setActive(true);
-                      }
-                  } catch (Exception ignored) {}
+                  heartbeatHandler.postDelayed(heartbeatRunnable, 20000L);
               }
 
               private synchronized void startSilentAudioTrackLoop() {
@@ -348,7 +315,7 @@ jobs:
                           AudioFormat.CHANNEL_OUT_MONO,
                           AudioFormat.ENCODING_PCM_16BIT
                       );
-                      int bufferSize = Math.max(minBuf, sampleRate * 2); // 1 second of 16-bit mono PCM
+                      int bufferSize = Math.max(minBuf, sampleRate * 2);
                       short[] silenceBuffer = new short[bufferSize / 2];
 
                       try {
@@ -381,8 +348,7 @@ jobs:
                           while (keepAudioLoopRunning && !Thread.currentThread().isInterrupted()) {
                               silentAudioTrack.write(silenceBuffer, 0, silenceBuffer.length);
                           }
-                      } catch (Exception e) {
-                          // Fallback sleep if audio output is temporarily unavailable
+                      } catch (Exception ignored) {
                       } finally {
                           try {
                               if (silentAudioTrack != null) {
@@ -417,9 +383,9 @@ jobs:
                           }
                       }
                       if (wakeLock != null && !wakeLock.isHeld()) {
-                          wakeLock.acquire(12 * 60 * 60 * 1000L);
+                          wakeLock.acquire(24 * 60 * 60 * 1000L);
                       }
-                  } catch (Exception e) {}
+                  } catch (Exception ignored) {}
               }
 
               private void releaseServiceWakeLock() {
@@ -427,7 +393,7 @@ jobs:
                       if (wakeLock != null && wakeLock.isHeld()) {
                           wakeLock.release();
                       }
-                  } catch (Exception e) {}
+                  } catch (Exception ignored) {}
               }
 
               private Bitmap createBrandBitmap() {
@@ -451,7 +417,42 @@ jobs:
 
               private void initMediaSession() {
                   mediaSession = new MediaSession(this, "FocusGoalSession");
+                  mediaSession.setFlags(
+                      MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+                  );
+
+                  Intent mediaButtonIntent = new Intent(Intent.ACTION_MEDIA_BUTTON);
+                  mediaButtonIntent.setComponent(new ComponentName(this, FocusMediaButtonReceiver.class));
+                  int piFlags = PendingIntent.FLAG_UPDATE_CURRENT
+                      | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
+                  PendingIntent mediaButtonPending = PendingIntent.getBroadcast(this, 99, mediaButtonIntent, piFlags);
+                  mediaSession.setMediaButtonReceiver(mediaButtonPending);
+
                   mediaSession.setCallback(new MediaSession.Callback() {
+                      @Override
+                      public boolean onMediaButtonEvent(Intent mediaButtonIntent) {
+                          if (mediaButtonIntent != null && Intent.ACTION_MEDIA_BUTTON.equals(mediaButtonIntent.getAction())) {
+                              KeyEvent event = mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                              if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+                                  int code = event.getKeyCode();
+                                  if (code == KeyEvent.KEYCODE_MEDIA_PLAY
+                                      || code == KeyEvent.KEYCODE_MEDIA_PAUSE
+                                      || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                                      || code == KeyEvent.KEYCODE_HEADSETHOOK) {
+                                      FocusTimerPlugin.emitAction("toggle");
+                                      return true;
+                                  } else if (code == KeyEvent.KEYCODE_MEDIA_NEXT) {
+                                      FocusTimerPlugin.emitAction("save");
+                                      return true;
+                                  } else if (code == KeyEvent.KEYCODE_MEDIA_PREVIOUS || code == KeyEvent.KEYCODE_MEDIA_STOP) {
+                                      FocusTimerPlugin.emitAction("reset");
+                                      return true;
+                                  }
+                              }
+                          }
+                          return super.onMediaButtonEvent(mediaButtonIntent);
+                      }
+
                       @Override
                       public void onPlay() {
                           FocusTimerPlugin.emitAction("toggle");
@@ -482,22 +483,23 @@ jobs:
 
               @Override
               public int onStartCommand(Intent intent, int flags, int startId) {
-                  if (intent == null) return START_NOT_STICKY;
+                  if (intent == null) return START_STICKY;
                   String action = intent.getAction();
 
                   if (ACTION_STOP.equals(action)) {
+                      isServiceRunning = false;
+                      heartbeatHandler.removeCallbacks(heartbeatRunnable);
                       FocusTimerWidgetProvider.updateAllWidgets(this, "FocusGoal", "Ready to focus", false);
                       if (mediaSession != null) mediaSession.setActive(false);
                       stopSilentAudioTrackLoop();
-                      abandonMediaAudioFocus();
                       releaseServiceWakeLock();
                       stopForeground(true);
                       stopSelf();
                       return START_NOT_STICKY;
                   }
 
+                  isServiceRunning = true;
                   acquireServiceWakeLock();
-                  requestMediaAudioFocus();
                   startSilentAudioTrackLoop();
 
                   if (ACTION_TOGGLE.equals(action)) {
@@ -521,13 +523,16 @@ jobs:
                   long durationMs = intent.getLongExtra("durationMs", 1500000L);
                   long positionMs = intent.getLongExtra("positionMs", 0L);
 
-                  if (title == null) title = "FocusGoal";
-                  if (body == null) body = "Timer active";
+                  if (title != null) lastTitle = title;
+                  if (body != null) lastBody = body;
+                  lastRunning = running;
+                  lastDurationMs = durationMs;
+                  lastPositionMs = positionMs;
 
-                  updateMediaSessionState(title, body, running, durationMs, positionMs);
-                  FocusTimerWidgetProvider.updateAllWidgets(this, title, body, running);
+                  updateMediaSessionState(lastTitle, lastBody, lastRunning, lastDurationMs, lastPositionMs);
+                  FocusTimerWidgetProvider.updateAllWidgets(this, lastTitle, lastBody, lastRunning);
 
-                  Notification notification = buildMediaNotification(title, body, running);
+                  Notification notification = buildMediaNotification(lastTitle, lastBody, lastRunning);
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                       startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
                   } else {
@@ -538,7 +543,9 @@ jobs:
 
               private void updateMediaSessionState(String title, String body, boolean running, long durationMs, long positionMs) {
                   if (mediaSession == null) return;
-                  mediaSession.setActive(true);
+                  if (!mediaSession.isActive()) {
+                      mediaSession.setActive(true);
+                  }
 
                   MediaMetadata.Builder meta = new MediaMetadata.Builder()
                       .putString(MediaMetadata.METADATA_KEY_TITLE, title)
@@ -559,7 +566,12 @@ jobs:
 
                   PlaybackState state = new PlaybackState.Builder()
                       .setActions(actions)
-                      .setState(running ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, positionMs, running ? 1.0f : 0.0f)
+                      .setState(
+                          running ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                          positionMs,
+                          running ? 1.0f : 0.0f,
+                          SystemClock.elapsedRealtime()
+                      )
                       .build();
                   mediaSession.setPlaybackState(state);
               }
@@ -646,8 +658,9 @@ jobs:
 
               @Override
               public void onDestroy() {
+                  isServiceRunning = false;
+                  heartbeatHandler.removeCallbacks(heartbeatRunnable);
                   stopSilentAudioTrackLoop();
-                  abandonMediaAudioFocus();
                   releaseServiceWakeLock();
                   if (mediaSession != null) {
                       mediaSession.setActive(false);
@@ -663,7 +676,38 @@ jobs:
           }
           EOF
 
-          # 4. Capacitor Plugin Bridge
+          # 3b. Manifest Media Button BroadcastReceiver (routes hardware Bluetooth clicks directly to FocusTimerService)
+          cat << 'EOF' > "$PKG_DIR/FocusMediaButtonReceiver.java"
+          package com.focusgoal.app;
+
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.view.KeyEvent;
+
+          public class FocusMediaButtonReceiver extends BroadcastReceiver {
+              @Override
+              public void onReceive(Context context, Intent intent) {
+                  if (intent == null || !Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())) return;
+                  KeyEvent event = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                  if (event == null || event.getAction() != KeyEvent.ACTION_DOWN) return;
+
+                  int code = event.getKeyCode();
+                  if (code == KeyEvent.KEYCODE_MEDIA_PLAY
+                      || code == KeyEvent.KEYCODE_MEDIA_PAUSE
+                      || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                      || code == KeyEvent.KEYCODE_HEADSETHOOK) {
+                      FocusTimerPlugin.emitAction("toggle");
+                  } else if (code == KeyEvent.KEYCODE_MEDIA_NEXT) {
+                      FocusTimerPlugin.emitAction("save");
+                  } else if (code == KeyEvent.KEYCODE_MEDIA_PREVIOUS || code == KeyEvent.KEYCODE_MEDIA_STOP) {
+                      FocusTimerPlugin.emitAction("reset");
+                  }
+              }
+          }
+          EOF
+
+          # 4. Capacitor Plugin Bridge (wakes WebView immediately if paused before dispatching event)
           cat << 'EOF' > "$PKG_DIR/FocusTimerPlugin.java"
           package com.focusgoal.app;
 
@@ -671,6 +715,9 @@ jobs:
           import android.content.Context;
           import android.content.Intent;
           import android.os.Build;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.webkit.WebView;
           import com.getcapacitor.JSObject;
           import com.getcapacitor.Plugin;
           import com.getcapacitor.PluginCall;
@@ -696,11 +743,20 @@ jobs:
               }
 
               public static void emitAction(String action) {
-                  if (activeInstance != null) {
-                      JSObject data = new JSObject();
-                      data.put("action", action);
-                      activeInstance.notifyListeners("timerAction", data);
-                  }
+                  new Handler(Looper.getMainLooper()).post(() -> {
+                      if (activeInstance != null) {
+                          try {
+                              if (activeInstance.getBridge() != null && activeInstance.getBridge().getWebView() != null) {
+                                  WebView wv = activeInstance.getBridge().getWebView();
+                                  wv.onResume();
+                                  wv.resumeTimers();
+                              }
+                          } catch (Exception ignored) {}
+                          JSObject data = new JSObject();
+                          data.put("action", action);
+                          activeInstance.notifyListeners("timerAction", data);
+                      }
+                  });
               }
 
               @PluginMethod
@@ -748,11 +804,12 @@ jobs:
           }
           EOF
 
-          # 5. MainActivity Registration
+          # 5. MainActivity Registration (prevents Android from freezing WebView JS timers while backgrounded)
           cat << 'EOF' > "$PKG_DIR/MainActivity.java"
           package com.focusgoal.app;
 
           import android.os.Bundle;
+          import android.webkit.WebView;
           import com.getcapacitor.BridgeActivity;
 
           public class MainActivity extends BridgeActivity {
@@ -761,51 +818,96 @@ jobs:
                   registerPlugin(FocusTimerPlugin.class);
                   super.onCreate(savedInstanceState);
               }
+
+              private void keepWebViewActive() {
+                  try {
+                      if (FocusTimerService.isServiceRunning && getBridge() != null && getBridge().getWebView() != null) {
+                          WebView wv = getBridge().getWebView();
+                          wv.onResume();
+                          wv.resumeTimers();
+                      }
+                  } catch (Exception ignored) {}
+              }
+
+              @Override
+              public void onPause() {
+                  super.onPause();
+                  keepWebViewActive();
+              }
+
+              @Override
+              public void onStop() {
+                  super.onStop();
+                  keepWebViewActive();
+              }
           }
           EOF
 
-          # 6. Register Permissions, Foreground Service, and Home-Screen Widget in AndroidManifest.xml
+          # 6. Register Permissions, Foreground Service, MediaButtonReceiver, and Home-Screen Widget in AndroidManifest.xml
           python3 - << 'PYEOF'
           path = "android/app/src/main/AndroidManifest.xml"
           with open(path, "r") as f:
               xml = f.read()
           perms = (
-              '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n'
-              '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n'
-              '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n'
+              '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+'
+              '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+'
+              '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+'
               '    <uses-permission android:name="android.permission.WAKE_LOCK" />'
           )
-          xml = xml.replace('<uses-permission android:name="android.permission.INTERNET" />', '<uses-permission android:name="android.permission.INTERNET" />\n' + perms)
+          xml = xml.replace('<uses-permission android:name="android.permission.INTERNET" />', '<uses-permission android:name="android.permission.INTERNET" />
+' + perms)
           components = (
-              '        <service\n'
-              '            android:name=".FocusTimerService"\n'
-              '            android:enabled="true"\n'
-              '            android:exported="false"\n'
-              '            android:foregroundServiceType="mediaPlayback" />\n'
-              '        <receiver\n'
-              '            android:name=".FocusTimerWidgetProvider"\n'
-              '            android:exported="true">\n'
-              '            <intent-filter>\n'
-              '                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />\n'
-              '            </intent-filter>\n'
-              '            <meta-data\n'
-              '                android:name="android.appwidget.provider"\n'
-              '                android:resource="@xml/focus_timer_widget_info" />\n'
+              '        <service
+'
+              '            android:name=".FocusTimerService"
+'
+              '            android:enabled="true"
+'
+              '            android:exported="false"
+'
+              '            android:foregroundServiceType="mediaPlayback" />
+'
+              '        <receiver
+'
+              '            android:name=".FocusMediaButtonReceiver"
+'
+              '            android:exported="true">
+'
+              '            <intent-filter android:priority="2147483647">
+'
+              '                <action android:name="android.intent.action.MEDIA_BUTTON" />
+'
+              '            </intent-filter>
+'
+              '        </receiver>
+'
+              '        <receiver
+'
+              '            android:name=".FocusTimerWidgetProvider"
+'
+              '            android:exported="true">
+'
+              '            <intent-filter>
+'
+              '                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+'
+              '            </intent-filter>
+'
+              '            <meta-data
+'
+              '                android:name="android.appwidget.provider"
+'
+              '                android:resource="@xml/focus_timer_widget_info" />
+'
               '        </receiver>'
           )
-          xml = xml.replace("</application>", components + "\n    </application>")
+          xml = xml.replace("</application>", components + "
+    </application>")
           with open(path, "w") as f:
               f.write(xml)
-          PYEOF
-
-          python3 - << 'PYEOF'
-          path = "android/build.gradle"
-          with open(path, "r") as f:
-              g = f.read()
-          mirrors = "google()\n        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }\n        mavenCentral()"
-          g = g.replace("google()\n        mavenCentral()", mirrors)
-          with open(path, "w") as f:
-              f.write(g)
           PYEOF
 
           npx cap sync android
