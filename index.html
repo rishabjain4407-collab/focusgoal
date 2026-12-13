@@ -1069,16 +1069,19 @@
             ? formatClock(timer.remainingSec) + " remaining"
             : formatClock(timer.elapsedSec) + " elapsed";
 
-          if (forceState === "stop" || (!timer.running && timer.elapsedSec === 0)) {
+          if (forceState === "destroy") {
             plugin.stop().catch(() => {});
           } else {
             const totalMs = timer.mode === "countdown" ? (timer.durationSec * 1000) : (3600 * 1000);
             const posMs = timer.mode === "countdown"
               ? Math.max(0, (timer.durationSec - timer.remainingSec) * 1000)
               : ((timer.elapsedSec % 3600) * 1000);
+            const statePrefix = timer.running
+              ? "Focusing • "
+              : (timer.elapsedSec > 0 ? "Paused • " : "Ready • ");
             plugin.update({
               title: goalTitle,
-              body: (timer.running ? "Focusing • " : "Paused • ") + timeText,
+              body: statePrefix + timeText,
               running: !!timer.running,
               durationMs: totalMs,
               positionMs: posMs
@@ -1153,7 +1156,10 @@
         } catch (e) {}
       }
 
-      function initMediaSession() {
+      let mediaSessionArmed = false;
+
+      function ensureSilentAudioElement() {
+        if (silentAudio) return;
         try {
           silentAudio = document.createElement("audio");
           silentAudio.loop = true;
@@ -1163,15 +1169,12 @@
           silentAudio.style.display = "none";
           document.body.appendChild(silentAudio);
         } catch (e) {}
-        setupMediaSessionHandlers();
       }
 
-      function startSilentAudioAnchor() {
-        if (!silentAudio) initMediaSession();
+      function attachSilentAudioSource() {
+        ensureSilentAudioElement();
         if (!silentAudio) return;
         try {
-          // Prefer a live WebAudio MediaStream routed into <audio>.srcObject
-          // Android Chrome & Xiaomi HyperOS always promote active MediaStreams to the lock-screen media card
           const AudioCtx = window.AudioContext || window.webkitAudioContext;
           if (AudioCtx && !silentAudio.srcObject) {
             streamAudioCtx = new AudioCtx();
@@ -1188,7 +1191,53 @@
           } else if (!silentAudio.srcObject && !silentAudio.src) {
             silentAudio.src = createSubAudibleWavDataUrl(10, 8000);
           }
+        } catch (e) {
+          if (!silentAudio.src) {
+            silentAudio.src = createSubAudibleWavDataUrl(10, 8000);
+          }
+        }
+      }
 
+      // Primes the OS Media Session and keeps the sub-audible anchor alive while paused/reset
+      // so Bluetooth earbuds/speakers and lock-screen controls work even after long idle breaks.
+      function armMediaSession() {
+        if (mediaSessionArmed || timer.running) return;
+        attachSilentAudioSource();
+        if (!silentAudio) return;
+        try {
+          if (streamAudioCtx && streamAudioCtx.state === "suspended") {
+            streamAudioCtx.resume().catch(() => {});
+          }
+          silentAudio.volume = 1.0;
+          silentAudio.muted = false;
+          const p = silentAudio.play();
+          if (p && typeof p.then === "function") {
+            p.then(() => {
+              mediaSessionArmed = true;
+              setupMediaSessionHandlers();
+              syncMediaSessionMetadata(true);
+            }).catch(() => {});
+          }
+        } catch (e) {}
+      }
+
+      function initMediaSession() {
+        ensureSilentAudioElement();
+        setupMediaSessionHandlers();
+        // Attempt immediate registration (works in installed PWAs / WebViews)
+        armMediaSession();
+        // Also arm automatically on the very first tap/key anywhere in the app
+        ["touchstart", "pointerdown", "keydown"].forEach(evt => {
+          document.addEventListener(evt, () => {
+            armMediaSession();
+          }, { once: true, passive: true });
+        });
+      }
+
+      function startSilentAudioAnchor() {
+        attachSilentAudioSource();
+        if (!silentAudio) return;
+        try {
           if (streamAudioCtx && streamAudioCtx.state === "suspended") {
             streamAudioCtx.resume().catch(() => {});
           }
@@ -1196,13 +1245,17 @@
           silentAudio.volume = 1.0;
           silentAudio.muted = false;
           const playPromise = silentAudio.play();
-          if (playPromise && typeof playPromise.catch === "function") {
-            playPromise.catch(() => {
+          if (playPromise && typeof playPromise.then === "function") {
+            playPromise.then(() => {
+              mediaSessionArmed = true;
+            }).catch(() => {
               // Fallback to 10s sub-audible WAV data URL if srcObject is blocked
               try {
                 silentAudio.srcObject = null;
                 silentAudio.src = createSubAudibleWavDataUrl(10, 8000);
-                silentAudio.play().catch(() => {});
+                silentAudio.play().then(() => {
+                  mediaSessionArmed = true;
+                }).catch(() => {});
               } catch (err) {}
             });
           }
@@ -1211,13 +1264,11 @@
       }
 
       function pauseSilentAudioAnchor() {
-        if (!silentAudio) return;
-        try {
-          silentAudio.pause();
-          if (streamAudioCtx && streamAudioCtx.state === "running") {
-            streamAudioCtx.suspend().catch(() => {});
-          }
-        } catch (e) {}
+        // Keep the sub-audible audio anchor running even while paused/reset so iOS, Android,
+        // and Bluetooth headsets never reclaim or time out the media session during long breaks.
+        if (mediaSessionArmed) {
+          startSilentAudioAnchor();
+        }
       }
 
       function syncMediaSessionMetadata(forceUpdate = false) {
@@ -1792,7 +1843,7 @@
         if (!silentSound) playTimerSound("reset");
         updateTimerUI();
         syncMediaSessionMetadata(true);
-        syncNativeNotification("stop");
+        syncNativeNotification("paused");
       }
 
       function saveCurrentTimerSession() {
@@ -2015,6 +2066,7 @@
         updateTimerUI();
         updateHistoryButtons();
         syncMediaSessionMetadata(true);
+        syncNativeNotification(timer.running ? "running" : "paused");
       }
 
       // Modal Helpers
@@ -2203,7 +2255,7 @@
       });
 
       document.getElementById("saveSessionBtn").addEventListener("click", saveCurrentTimerSession);
-      document.getElementById("resetTimerBtn").addEventListener("click", resetTimer);
+      document.getElementById("resetTimerBtn").addEventListener("click", () => resetTimer());
 
       // Keep UI & cloud sync updated when switching back to app
       document.addEventListener("visibilitychange", () => {
@@ -2580,6 +2632,19 @@
           pullStateFromCloud(true);
         }
       }, 8000);
+
+      // Keep-alive heartbeat every 15s to prevent OS/Bluetooth idle timeout while paused or reset
+      setInterval(() => {
+        if (mediaSessionArmed) {
+          if (silentAudio && silentAudio.paused) {
+            startSilentAudioAnchor();
+          }
+          syncMediaSessionMetadata(false);
+        }
+        if (getNativeFocusTimer()) {
+          syncNativeNotification(timer.running ? "running" : "paused");
+        }
+      }, 15000);
     })();
   </script>
 </body>
