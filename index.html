@@ -949,9 +949,10 @@
       // SILENT AUDIO ANCHOR + MEDIA SESSION LOCK-SCREEN / NOTIFICATION CONTROLS
       // =========================================================================
       let silentAudio = null;
+      let streamAudioCtx = null;
       let appIconPngUrl = "";
 
-      function createSilentWavBlobUrl(durationSec = 10, sampleRate = 8000) {
+      function createSubAudibleWavDataUrl(durationSec = 10, sampleRate = 8000) {
         const numSamples = durationSec * sampleRate;
         const dataSize = numSamples * 2;
         const buffer = new ArrayBuffer(44 + dataSize);
@@ -975,54 +976,95 @@
         writeStr(36, "data");
         view.setUint32(40, dataSize, true);
 
-        // Sub-audible +/-1 LSB (~ -90 dB) so Android Chrome & HyperOS detect active audio energy
         for (let i = 0; i < numSamples; i++) {
-          view.setInt16(44 + i * 2, i % 2 === 0 ? 1 : -1, true);
+          view.setInt16(44 + i * 2, i % 2 === 0 ? 2 : -2, true);
         }
 
-        return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+        const bytes = new Uint8Array(buffer);
+        let binary = "";
+        const chunk = 8192;
+        for (let i = 0; i < bytes.byteLength; i += chunk) {
+          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+        }
+        return "data:audio/wav;base64," + btoa(binary);
+      }
+
+      function setupMediaSessionHandlers() {
+        if (!("mediaSession" in navigator)) return;
+        try {
+          navigator.mediaSession.setActionHandler("play", () => {
+            if (!timer.running) startTimer();
+          });
+          navigator.mediaSession.setActionHandler("pause", () => {
+            if (timer.running) pauseTimer();
+          });
+          navigator.mediaSession.setActionHandler("stop", () => {
+            resetTimer();
+          });
+          navigator.mediaSession.setActionHandler("previoustrack", () => {
+            resetTimer();
+            showToast("Timer reset from lock screen");
+          });
+          navigator.mediaSession.setActionHandler("nexttrack", () => {
+            saveCurrentTimerSession();
+          });
+        } catch (e) {}
       }
 
       function initMediaSession() {
         try {
-          silentAudio = new Audio(createSilentWavBlobUrl(10, 8000));
+          silentAudio = document.createElement("audio");
           silentAudio.loop = true;
           silentAudio.volume = 1.0;
           silentAudio.muted = false;
           silentAudio.setAttribute("playsinline", "");
+          silentAudio.style.display = "none";
+          document.body.appendChild(silentAudio);
         } catch (e) {}
-
-        if ("mediaSession" in navigator) {
-          try {
-            navigator.mediaSession.setActionHandler("play", () => {
-              if (!timer.running) startTimer();
-            });
-            navigator.mediaSession.setActionHandler("pause", () => {
-              if (timer.running) pauseTimer();
-            });
-            navigator.mediaSession.setActionHandler("stop", () => {
-              resetTimer();
-            });
-            navigator.mediaSession.setActionHandler("previoustrack", () => {
-              resetTimer();
-              showToast("Timer reset from lock screen");
-            });
-            navigator.mediaSession.setActionHandler("nexttrack", () => {
-              saveCurrentTimerSession();
-            });
-          } catch (e) {}
-        }
+        setupMediaSessionHandlers();
       }
 
       function startSilentAudioAnchor() {
+        if (!silentAudio) initMediaSession();
         if (!silentAudio) return;
         try {
+          // Prefer a live WebAudio MediaStream routed into <audio>.srcObject
+          // Android Chrome & Xiaomi HyperOS always promote active MediaStreams to the lock-screen media card
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx && !silentAudio.srcObject) {
+            streamAudioCtx = new AudioCtx();
+            const osc = streamAudioCtx.createOscillator();
+            const gain = streamAudioCtx.createGain();
+            const dest = streamAudioCtx.createMediaStreamDestination();
+            osc.type = "sine";
+            osc.frequency.value = 30;
+            gain.gain.value = 0.00015; // ~ -76 dB: completely inaudible, registers as live stream
+            osc.connect(gain);
+            gain.connect(dest);
+            osc.start();
+            silentAudio.srcObject = dest.stream;
+          } else if (!silentAudio.srcObject && !silentAudio.src) {
+            silentAudio.src = createSubAudibleWavDataUrl(10, 8000);
+          }
+
+          if (streamAudioCtx && streamAudioCtx.state === "suspended") {
+            streamAudioCtx.resume().catch(() => {});
+          }
+
           silentAudio.volume = 1.0;
           silentAudio.muted = false;
           const playPromise = silentAudio.play();
           if (playPromise && typeof playPromise.catch === "function") {
-            playPromise.catch(() => {});
+            playPromise.catch(() => {
+              // Fallback to 10s sub-audible WAV data URL if srcObject is blocked
+              try {
+                silentAudio.srcObject = null;
+                silentAudio.src = createSubAudibleWavDataUrl(10, 8000);
+                silentAudio.play().catch(() => {});
+              } catch (err) {}
+            });
           }
+          setupMediaSessionHandlers();
         } catch (e) {}
       }
 
@@ -1030,6 +1072,9 @@
         if (!silentAudio) return;
         try {
           silentAudio.pause();
+          if (streamAudioCtx && streamAudioCtx.state === "running") {
+            streamAudioCtx.suspend().catch(() => {});
+          }
         } catch (e) {}
       }
 
@@ -2303,24 +2348,11 @@
           manifestLink.href = URL.createObjectURL(manifestBlob);
           document.head.appendChild(manifestLink);
 
-          if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-            const swCode = `
-              const CACHE = 'focusgoal-v4';
-              self.addEventListener('install', e => {
-                e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./'])).then(() => self.skipWaiting()));
-              });
-              self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
-              self.addEventListener('fetch', e => {
-                if (e.request.url.includes('firebaseio.com')) return;
-                e.respondWith(fetch(e.request).then(res => {
-                  const copy = res.clone();
-                  caches.open(CACHE).then(c => c.put(e.request, copy));
-                  return res;
-                }).catch(() => caches.match(e.request)));
-              });
-            `;
-            const swBlob = new Blob([swCode], { type: "application/javascript" });
-            navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(() => {});
+          // Unregister any stale service workers so GitHub Pages updates immediately
+          if ("serviceWorker" in navigator) {
+            navigator.serviceWorker.getRegistrations().then(regs => {
+              regs.forEach(r => r.unregister());
+            }).catch(() => {});
           }
         } catch (e) {}
       }
