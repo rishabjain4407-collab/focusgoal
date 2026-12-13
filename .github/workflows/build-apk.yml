@@ -224,7 +224,7 @@ jobs:
           }
           EOF
 
-          # 3. Foreground Service with Native MediaStyle + MediaSession + Anti-Idle Bluetooth Routing
+          # 3. Fully Native Java Foreground Service (Timer Engine + MediaSession + Bluetooth AVRCP + AudioTrack)
           cat << 'EOF' > "$PKG_DIR/FocusTimerService.java"
           package com.focusgoal.app;
 
@@ -234,7 +234,9 @@ jobs:
           import android.app.PendingIntent;
           import android.app.Service;
           import android.content.ComponentName;
+          import android.content.Context;
           import android.content.Intent;
+          import android.content.SharedPreferences;
           import android.content.pm.ServiceInfo;
           import android.graphics.Bitmap;
           import android.graphics.Canvas;
@@ -246,6 +248,7 @@ jobs:
           import android.media.AudioManager;
           import android.media.AudioTrack;
           import android.media.MediaMetadata;
+          import android.media.ToneGenerator;
           import android.media.session.MediaSession;
           import android.media.session.PlaybackState;
           import android.os.Build;
@@ -255,10 +258,14 @@ jobs:
           import android.os.PowerManager;
           import android.os.SystemClock;
           import android.view.KeyEvent;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
 
           public class FocusTimerService extends Service {
               public static final String CHANNEL_ID = "focusgoal_timer_channel";
               public static final int NOTIF_ID = 1001;
+              public static final String PREFS_NAME = "focusgoal_native_timer_prefs";
+
               public static final String ACTION_UPDATE = "com.focusgoal.app.ACTION_UPDATE";
               public static final String ACTION_STOP = "com.focusgoal.app.ACTION_STOP";
               public static final String ACTION_TOGGLE = "com.focusgoal.app.ACTION_TOGGLE";
@@ -274,20 +281,62 @@ jobs:
               private Thread silentAudioThread;
               private volatile boolean keepAudioLoopRunning = false;
 
-              private String lastTitle = "FocusGoal";
-              private String lastBody = "Ready to focus";
-              private boolean lastRunning = false;
-              private long lastDurationMs = 1500000L;
-              private long lastPositionMs = 0L;
+              // Native authoritative timer state
+              private boolean initialized = false;
+              private String goalId = "g1";
+              private String goalTitle = "FocusGoal";
+              private String mode = "countdown";
+              private int durationSec = 1500;
+              private int remainingSec = 1500;
+              private int elapsedSec = 0;
+              private boolean running = false;
+              private long lastTickElapsedMs = 0L;
 
-              private final Handler heartbeatHandler = new Handler(Looper.getMainLooper());
+              private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+              // 1-second native tick loop (runs 100% independently of WebView)
+              private final Runnable tickRunnable = new Runnable() {
+                  @Override
+                  public void run() {
+                      if (!isServiceRunning || !running) return;
+                      long now = SystemClock.elapsedRealtime();
+                      int deltaSec = (int) ((now - lastTickElapsedMs) / 1000L);
+                      if (deltaSec >= 1) {
+                          lastTickElapsedMs += deltaSec * 1000L;
+                          if ("countdown".equals(mode)) {
+                              int step = Math.min(remainingSec, deltaSec);
+                              remainingSec -= step;
+                              elapsedSec += step;
+                              if (remainingSec <= 0) {
+                                  int totalToLog = elapsedSec > 0 ? elapsedSec : durationSec;
+                                  running = false;
+                                  remainingSec = durationSec;
+                                  elapsedSec = 0;
+                                  queuePendingLog(goalId, totalToLog, "Completed " + formatDuration(totalToLog) + " timer");
+                                  playNativeCue("save");
+                                  saveNativeState();
+                                  refreshAllUI();
+                                  FocusTimerPlugin.emitAction("completed");
+                                  return;
+                              }
+                          } else {
+                              elapsedSec += deltaSec;
+                          }
+                          saveNativeState();
+                          refreshAllUI();
+                      }
+                      mainHandler.postDelayed(this, 500L);
+                  }
+              };
+
+              // 20-second keep-alive heartbeat to keep Bluetooth AVRCP routing bound during long idle breaks
               private final Runnable heartbeatRunnable = new Runnable() {
                   @Override
                   public void run() {
                       if (!isServiceRunning) return;
                       startSilentAudioTrackLoop();
-                      updateMediaSessionState(lastTitle, lastBody, lastRunning, lastDurationMs, lastPositionMs);
-                      heartbeatHandler.postDelayed(this, 20000L);
+                      refreshAllUI();
+                      mainHandler.postDelayed(this, 20000L);
                   }
               };
 
@@ -295,12 +344,191 @@ jobs:
               public void onCreate() {
                   super.onCreate();
                   isServiceRunning = true;
+                  loadNativeState();
                   createNotificationChannel();
                   brandArtwork = createBrandBitmap();
                   initMediaSession();
                   acquireServiceWakeLock();
                   startSilentAudioTrackLoop();
-                  heartbeatHandler.postDelayed(heartbeatRunnable, 20000L);
+                  mainHandler.postDelayed(heartbeatRunnable, 20000L);
+              }
+
+              private void loadNativeState() {
+                  SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                  initialized = prefs.getBoolean("initialized", false);
+                  goalId = prefs.getString("goalId", "g1");
+                  goalTitle = prefs.getString("goalTitle", "FocusGoal");
+                  mode = prefs.getString("mode", "countdown");
+                  durationSec = prefs.getInt("durationSec", 1500);
+                  remainingSec = prefs.getInt("remainingSec", durationSec);
+                  elapsedSec = prefs.getInt("elapsedSec", 0);
+                  running = prefs.getBoolean("running", false);
+              }
+
+              private void saveNativeState() {
+                  SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                  prefs.edit()
+                      .putBoolean("initialized", initialized)
+                      .putString("goalId", goalId)
+                      .putString("goalTitle", goalTitle)
+                      .putString("mode", mode)
+                      .putInt("durationSec", durationSec)
+                      .putInt("remainingSec", remainingSec)
+                      .putInt("elapsedSec", elapsedSec)
+                      .putBoolean("running", running)
+                      .apply();
+              }
+
+              private void queuePendingLog(String gId, int seconds, String label) {
+                  if (seconds <= 0) return;
+                  try {
+                      SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                      String raw = prefs.getString("pendingLogs", "[]");
+                      JSONArray arr = new JSONArray(raw);
+                      JSONObject item = new JSONObject();
+                      item.put("goalId", gId);
+                      item.put("seconds", seconds);
+                      item.put("label", label);
+                      item.put("timestamp", System.currentTimeMillis());
+                      arr.put(item);
+                      prefs.edit().putString("pendingLogs", arr.toString()).apply();
+                  } catch (Exception ignored) {}
+              }
+
+              public static JSONObject consumeStateSnapshot(Context ctx) {
+                  JSONObject out = new JSONObject();
+                  try {
+                      SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                      out.put("initialized", prefs.getBoolean("initialized", false));
+                      out.put("goalId", prefs.getString("goalId", "g1"));
+                      out.put("goalTitle", prefs.getString("goalTitle", "FocusGoal"));
+                      out.put("mode", prefs.getString("mode", "countdown"));
+                      out.put("durationSec", prefs.getInt("durationSec", 1500));
+                      out.put("remainingSec", prefs.getInt("remainingSec", 1500));
+                      out.put("elapsedSec", prefs.getInt("elapsedSec", 0));
+                      out.put("running", prefs.getBoolean("running", false));
+
+                      String rawLogs = prefs.getString("pendingLogs", "[]");
+                      out.put("pendingLogs", new JSONArray(rawLogs));
+                      // Clear consumed pendingLogs atomically
+                      prefs.edit().putString("pendingLogs", "[]").apply();
+                  } catch (Exception ignored) {}
+                  return out;
+              }
+
+              private void playNativeCue(String type) {
+                  try {
+                      ToneGenerator tg = new ToneGenerator(AudioManager.STREAM_NOTIFICATION, 65);
+                      if ("start".equals(type)) {
+                          tg.startTone(ToneGenerator.TONE_PROP_ACK, 140);
+                      } else if ("pause".equals(type)) {
+                          tg.startTone(ToneGenerator.TONE_PROP_BEEP, 120);
+                      } else if ("save".equals(type)) {
+                          tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 220);
+                      } else if ("reset".equals(type)) {
+                          tg.startTone(ToneGenerator.TONE_PROP_NACK, 150);
+                      }
+                      mainHandler.postDelayed(tg::release, 350L);
+                  } catch (Exception ignored) {}
+              }
+
+              private void handleNativeToggle() {
+                  initialized = true;
+                  if (running) {
+                      running = false;
+                      mainHandler.removeCallbacks(tickRunnable);
+                      playNativeCue("pause");
+                  } else {
+                      if ("countdown".equals(mode) && remainingSec <= 0) {
+                          remainingSec = durationSec;
+                      }
+                      running = true;
+                      lastTickElapsedMs = SystemClock.elapsedRealtime();
+                      mainHandler.removeCallbacks(tickRunnable);
+                      mainHandler.postDelayed(tickRunnable, 500L);
+                      playNativeCue("start");
+                  }
+                  saveNativeState();
+                  refreshAllUI();
+                  FocusTimerPlugin.emitAction("toggle");
+              }
+
+              private void handleNativeReset() {
+                  initialized = true;
+                  running = false;
+                  mainHandler.removeCallbacks(tickRunnable);
+                  remainingSec = durationSec;
+                  elapsedSec = 0;
+                  playNativeCue("reset");
+                  saveNativeState();
+                  refreshAllUI();
+                  FocusTimerPlugin.emitAction("reset");
+              }
+
+              private void handleNativeSave() {
+                  initialized = true;
+                  if (elapsedSec < 5) {
+                      playNativeCue("reset");
+                      return;
+                  }
+                  int secToSave = elapsedSec;
+                  running = false;
+                  mainHandler.removeCallbacks(tickRunnable);
+                  remainingSec = durationSec;
+                  elapsedSec = 0;
+                  queuePendingLog(goalId, secToSave, "Logged " + formatDuration(secToSave));
+                  playNativeCue("save");
+                  saveNativeState();
+                  refreshAllUI();
+                  FocusTimerPlugin.emitAction("save");
+              }
+
+              private String buildStatusBody() {
+                  String timeText = "countdown".equals(mode)
+                      ? formatClock(remainingSec) + " remaining"
+                      : formatClock(elapsedSec) + " elapsed";
+                  String prefix = running
+                      ? "Focusing • "
+                      : (elapsedSec > 0 ? "Paused • " : "Ready • ");
+                  return prefix + timeText;
+              }
+
+              private void refreshAllUI() {
+                  String body = buildStatusBody();
+                  long totalMs = "countdown".equals(mode) ? (durationSec * 1000L) : (3600L * 1000L);
+                  long posMs = "countdown".equals(mode)
+                      ? Math.max(0L, (durationSec - remainingSec) * 1000L)
+                      : ((elapsedSec % 3600) * 1000L);
+
+                  updateMediaSessionState(goalTitle, body, running, totalMs, posMs);
+                  FocusTimerWidgetProvider.updateAllWidgets(this, goalTitle, body, running);
+
+                  Notification notification = buildMediaNotification(goalTitle, body, running);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                      startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                  } else {
+                      startForeground(NOTIF_ID, notification);
+                  }
+              }
+
+              private static String formatClock(int sec) {
+                  sec = Math.max(0, sec);
+                  int h = sec / 3600;
+                  int m = (sec % 3600) / 60;
+                  int s = sec % 60;
+                  if (h > 0) {
+                      return String.format("%02d:%02d:%02d", h, m, s);
+                  }
+                  return String.format("%02d:%02d", m, s);
+              }
+
+              private static String formatDuration(int sec) {
+                  sec = Math.max(0, sec);
+                  int h = sec / 3600;
+                  int m = (sec % 3600) / 60;
+                  if (h > 0 && m > 0) return h + "h " + m + "m";
+                  if (h > 0) return h + "h";
+                  return m + "m";
               }
 
               private synchronized void startSilentAudioTrackLoop() {
@@ -439,13 +667,13 @@ jobs:
                                       || code == KeyEvent.KEYCODE_MEDIA_PAUSE
                                       || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
                                       || code == KeyEvent.KEYCODE_HEADSETHOOK) {
-                                      FocusTimerPlugin.emitAction("toggle");
+                                      handleNativeToggle();
                                       return true;
                                   } else if (code == KeyEvent.KEYCODE_MEDIA_NEXT) {
-                                      FocusTimerPlugin.emitAction("save");
+                                      handleNativeSave();
                                       return true;
                                   } else if (code == KeyEvent.KEYCODE_MEDIA_PREVIOUS || code == KeyEvent.KEYCODE_MEDIA_STOP) {
-                                      FocusTimerPlugin.emitAction("reset");
+                                      handleNativeReset();
                                       return true;
                                   }
                               }
@@ -455,27 +683,27 @@ jobs:
 
                       @Override
                       public void onPlay() {
-                          FocusTimerPlugin.emitAction("toggle");
+                          handleNativeToggle();
                       }
 
                       @Override
                       public void onPause() {
-                          FocusTimerPlugin.emitAction("toggle");
+                          handleNativeToggle();
                       }
 
                       @Override
                       public void onSkipToNext() {
-                          FocusTimerPlugin.emitAction("save");
+                          handleNativeSave();
                       }
 
                       @Override
                       public void onSkipToPrevious() {
-                          FocusTimerPlugin.emitAction("reset");
+                          handleNativeReset();
                       }
 
                       @Override
                       public void onStop() {
-                          FocusTimerPlugin.emitAction("reset");
+                          handleNativeReset();
                       }
                   });
                   mediaSession.setActive(true);
@@ -483,12 +711,22 @@ jobs:
 
               @Override
               public int onStartCommand(Intent intent, int flags, int startId) {
-                  if (intent == null) return START_STICKY;
+                  isServiceRunning = true;
+                  acquireServiceWakeLock();
+                  startSilentAudioTrackLoop();
+
+                  if (intent == null) {
+                      refreshAllUI();
+                      return START_STICKY;
+                  }
                   String action = intent.getAction();
 
                   if (ACTION_STOP.equals(action)) {
                       isServiceRunning = false;
-                      heartbeatHandler.removeCallbacks(heartbeatRunnable);
+                      running = false;
+                      mainHandler.removeCallbacks(tickRunnable);
+                      mainHandler.removeCallbacks(heartbeatRunnable);
+                      saveNativeState();
                       FocusTimerWidgetProvider.updateAllWidgets(this, "FocusGoal", "Ready to focus", false);
                       if (mediaSession != null) mediaSession.setActive(false);
                       stopSilentAudioTrackLoop();
@@ -498,50 +736,53 @@ jobs:
                       return START_NOT_STICKY;
                   }
 
-                  isServiceRunning = true;
-                  acquireServiceWakeLock();
-                  startSilentAudioTrackLoop();
-
                   if (ACTION_TOGGLE.equals(action)) {
-                      FocusTimerPlugin.emitAction("toggle");
+                      handleNativeToggle();
                       return START_STICKY;
                   }
 
                   if (ACTION_SAVE.equals(action)) {
-                      FocusTimerPlugin.emitAction("save");
+                      handleNativeSave();
                       return START_STICKY;
                   }
 
                   if (ACTION_RESET.equals(action)) {
-                      FocusTimerPlugin.emitAction("reset");
+                      handleNativeReset();
                       return START_STICKY;
                   }
 
+                  // ACTION_UPDATE from WebView
+                  initialized = true;
                   String title = intent.getStringExtra("title");
-                  String body = intent.getStringExtra("body");
-                  boolean running = intent.getBooleanExtra("running", true);
-                  long durationMs = intent.getLongExtra("durationMs", 1500000L);
-                  long positionMs = intent.getLongExtra("positionMs", 0L);
+                  String gId = intent.getStringExtra("goalId");
+                  String m = intent.getStringExtra("mode");
+                  if (title != null) goalTitle = title;
+                  if (gId != null) goalId = gId;
+                  if (m != null) mode = m;
 
-                  if (title != null) lastTitle = title;
-                  if (body != null) lastBody = body;
-                  lastRunning = running;
-                  lastDurationMs = durationMs;
-                  lastPositionMs = positionMs;
+                  durationSec = intent.getIntExtra("durationSec", durationSec);
+                  remainingSec = intent.getIntExtra("remainingSec", remainingSec);
+                  elapsedSec = intent.getIntExtra("elapsedSec", elapsedSec);
+                  boolean newRunning = intent.getBooleanExtra("running", false);
 
-                  updateMediaSessionState(lastTitle, lastBody, lastRunning, lastDurationMs, lastPositionMs);
-                  FocusTimerWidgetProvider.updateAllWidgets(this, lastTitle, lastBody, lastRunning);
-
-                  Notification notification = buildMediaNotification(lastTitle, lastBody, lastRunning);
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                      startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-                  } else {
-                      startForeground(NOTIF_ID, notification);
+                  if (newRunning && !running) {
+                      running = true;
+                      lastTickElapsedMs = SystemClock.elapsedRealtime();
+                      mainHandler.removeCallbacks(tickRunnable);
+                      mainHandler.postDelayed(tickRunnable, 500L);
+                  } else if (!newRunning && running) {
+                      running = false;
+                      mainHandler.removeCallbacks(tickRunnable);
+                  } else if (newRunning) {
+                      lastTickElapsedMs = SystemClock.elapsedRealtime();
                   }
+
+                  saveNativeState();
+                  refreshAllUI();
                   return START_STICKY;
               }
 
-              private void updateMediaSessionState(String title, String body, boolean running, long durationMs, long positionMs) {
+              private void updateMediaSessionState(String title, String body, boolean isRunning, long durationMs, long positionMs) {
                   if (mediaSession == null) return;
                   if (!mediaSession.isActive()) {
                       mediaSession.setActive(true);
@@ -567,16 +808,16 @@ jobs:
                   PlaybackState state = new PlaybackState.Builder()
                       .setActions(actions)
                       .setState(
-                          running ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                          isRunning ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
                           positionMs,
-                          running ? 1.0f : 0.0f,
+                          isRunning ? 1.0f : 0.0f,
                           SystemClock.elapsedRealtime()
                       )
                       .build();
                   mediaSession.setPlaybackState(state);
               }
 
-              private Notification buildMediaNotification(String title, String body, boolean running) {
+              private Notification buildMediaNotification(String title, String body, boolean isRunning) {
                   Intent openIntent = new Intent(this, MainActivity.class);
                   openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                   int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
@@ -608,7 +849,7 @@ jobs:
                       .setLargeIcon(brandArtwork)
                       .setContentIntent(contentPending)
                       .setDeleteIntent(stopPending)
-                      .setOngoing(running)
+                      .setOngoing(isRunning)
                       .setOnlyAlertOnce(true)
                       .setVisibility(Notification.VISIBILITY_PUBLIC);
 
@@ -619,8 +860,8 @@ jobs:
                   ).build());
 
                   builder.addAction(new Notification.Action.Builder(
-                      running ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
-                      running ? "Pause" : "Start",
+                      isRunning ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                      isRunning ? "Pause" : "Start",
                       togglePending
                   ).build());
 
@@ -659,7 +900,8 @@ jobs:
               @Override
               public void onDestroy() {
                   isServiceRunning = false;
-                  heartbeatHandler.removeCallbacks(heartbeatRunnable);
+                  mainHandler.removeCallbacks(tickRunnable);
+                  mainHandler.removeCallbacks(heartbeatRunnable);
                   stopSilentAudioTrackLoop();
                   releaseServiceWakeLock();
                   if (mediaSession != null) {
@@ -676,13 +918,14 @@ jobs:
           }
           EOF
 
-          # 3b. Manifest Media Button BroadcastReceiver (routes hardware Bluetooth clicks directly to FocusTimerService)
+          # 3b. Manifest Media Button BroadcastReceiver (routes hardware Bluetooth clicks directly to FocusTimerService in Java)
           cat << 'EOF' > "$PKG_DIR/FocusMediaButtonReceiver.java"
           package com.focusgoal.app;
 
           import android.content.BroadcastReceiver;
           import android.content.Context;
           import android.content.Intent;
+          import android.os.Build;
           import android.view.KeyEvent;
 
           public class FocusMediaButtonReceiver extends BroadcastReceiver {
@@ -692,22 +935,33 @@ jobs:
                   KeyEvent event = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
                   if (event == null || event.getAction() != KeyEvent.ACTION_DOWN) return;
 
+                  String serviceAction = null;
                   int code = event.getKeyCode();
                   if (code == KeyEvent.KEYCODE_MEDIA_PLAY
                       || code == KeyEvent.KEYCODE_MEDIA_PAUSE
                       || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
                       || code == KeyEvent.KEYCODE_HEADSETHOOK) {
-                      FocusTimerPlugin.emitAction("toggle");
+                      serviceAction = FocusTimerService.ACTION_TOGGLE;
                   } else if (code == KeyEvent.KEYCODE_MEDIA_NEXT) {
-                      FocusTimerPlugin.emitAction("save");
+                      serviceAction = FocusTimerService.ACTION_SAVE;
                   } else if (code == KeyEvent.KEYCODE_MEDIA_PREVIOUS || code == KeyEvent.KEYCODE_MEDIA_STOP) {
-                      FocusTimerPlugin.emitAction("reset");
+                      serviceAction = FocusTimerService.ACTION_RESET;
+                  }
+
+                  if (serviceAction != null) {
+                      Intent serviceIntent = new Intent(context, FocusTimerService.class);
+                      serviceIntent.setAction(serviceAction);
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                          context.startForegroundService(serviceIntent);
+                      } else {
+                          context.startService(serviceIntent);
+                      }
                   }
               }
           }
           EOF
 
-          # 4. Capacitor Plugin Bridge (wakes WebView immediately if paused before dispatching event)
+          # 4. Capacitor Plugin Bridge (syncs WebView UI with Native Java Timer Service)
           cat << 'EOF' > "$PKG_DIR/FocusTimerPlugin.java"
           package com.focusgoal.app;
 
@@ -724,6 +978,7 @@ jobs:
           import com.getcapacitor.PluginMethod;
           import com.getcapacitor.annotation.CapacitorPlugin;
           import com.getcapacitor.annotation.Permission;
+          import org.json.JSONObject;
 
           @CapacitorPlugin(
               name = "FocusTimer",
@@ -774,17 +1029,32 @@ jobs:
               }
 
               @PluginMethod
+              public void getState(PluginCall call) {
+                  try {
+                      JSONObject snap = FocusTimerService.consumeStateSnapshot(getContext());
+                      JSObject res = JSObject.fromJSONObject(snap);
+                      call.resolve(res);
+                  } catch (Exception e) {
+                      call.resolve(new JSObject());
+                  }
+              }
+
+              @PluginMethod
               public void update(PluginCall call) {
                   Context ctx = getContext();
                   Intent intent = new Intent(ctx, FocusTimerService.class);
                   intent.setAction(FocusTimerService.ACTION_UPDATE);
                   intent.putExtra("title", call.getString("title", "FocusGoal"));
                   intent.putExtra("body", call.getString("body", "Timer active"));
-                  intent.putExtra("running", call.getBoolean("running", true));
-                  Integer dur = call.getInt("durationMs", 1500000);
-                  Integer pos = call.getInt("positionMs", 0);
-                  intent.putExtra("durationMs", dur != null ? dur.longValue() : 1500000L);
-                  intent.putExtra("positionMs", pos != null ? pos.longValue() : 0L);
+                  intent.putExtra("running", call.getBoolean("running", false));
+                  intent.putExtra("mode", call.getString("mode", "countdown"));
+                  intent.putExtra("goalId", call.getString("goalId", "g1"));
+                  Integer durSec = call.getInt("durationSec", 1500);
+                  Integer remSec = call.getInt("remainingSec", 1500);
+                  Integer elapSec = call.getInt("elapsedSec", 0);
+                  intent.putExtra("durationSec", durSec != null ? durSec : 1500);
+                  intent.putExtra("remainingSec", remSec != null ? remSec : 1500);
+                  intent.putExtra("elapsedSec", elapSec != null ? elapSec : 0);
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                       ctx.startForegroundService(intent);
                   } else {
@@ -804,7 +1074,7 @@ jobs:
           }
           EOF
 
-          # 5. MainActivity Registration (prevents Android from freezing WebView JS timers while backgrounded)
+          # 5. MainActivity Registration
           cat << 'EOF' > "$PKG_DIR/MainActivity.java"
           package com.focusgoal.app;
 
@@ -882,6 +1152,16 @@ jobs:
           xml = xml.replace("</application>", components + "\n    </application>")
           with open(path, "w") as f:
               f.write(xml)
+          PYEOF
+
+          python3 - << 'PYEOF'
+          path = "android/build.gradle"
+          with open(path, "r") as f:
+              g = f.read()
+          mirrors = "google()\n        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }\n        mavenCentral()"
+          g = g.replace("google()\n        mavenCentral()", mirrors)
+          with open(path, "w") as f:
+              f.write(g)
           PYEOF
 
           npx cap sync android
