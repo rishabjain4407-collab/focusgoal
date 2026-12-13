@@ -851,6 +851,7 @@
         <div id="cloudSyncStatusText" style="font-size:0.78rem;color:var(--text-muted);margin-bottom:8px;">Not connected</div>
         <div class="sync-btn-row">
           <button type="button" id="saveCloudSyncBtn" class="btn-primary">Connect & Sync Now</button>
+          <button type="button" id="pushCloudBtn">Push This Device</button>
           <button type="button" id="pullCloudBtn">Pull Latest</button>
           <button type="button" id="disconnectCloudBtn" class="btn-danger-ghost">Disconnect</button>
         </div>
@@ -943,6 +944,71 @@
           return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
         }
         return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+      }
+
+      // =========================================================================
+      // NATIVE CAPACITOR ANDROID FOREGROUND NOTIFICATION BRIDGE
+      // =========================================================================
+      function getNativeFocusTimer() {
+        try {
+          if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.FocusTimer) {
+            return window.Capacitor.Plugins.FocusTimer;
+          }
+        } catch (e) {}
+        return null;
+      }
+
+      let nativeActionListenerAttached = false;
+      function initNativeFocusTimer() {
+        const plugin = getNativeFocusTimer();
+        if (!plugin || nativeActionListenerAttached) return;
+        nativeActionListenerAttached = true;
+        try {
+          if (typeof plugin.requestPermission === "function") {
+            plugin.requestPermission().catch(() => {});
+          }
+          if (typeof plugin.addListener === "function") {
+            plugin.addListener("timerAction", (data) => {
+              const act = data && data.action;
+              if (act === "toggle") {
+                if (timer.running) pauseTimer();
+                else startTimer();
+              } else if (act === "save") {
+                saveCurrentTimerSession();
+              } else if (act === "reset") {
+                resetTimer();
+              }
+            });
+          }
+        } catch (e) {}
+      }
+
+      function syncNativeNotification(forceState) {
+        const plugin = getNativeFocusTimer();
+        if (!plugin) return;
+        try {
+          const activeGoal = state.goals.find(g => g.id === state.selectedGoalId);
+          const goalTitle = activeGoal ? activeGoal.title : "FocusGoal Session";
+          const timeText = timer.mode === "countdown"
+            ? formatClock(timer.remainingSec) + " remaining"
+            : formatClock(timer.elapsedSec) + " elapsed";
+
+          if (forceState === "stop" || (!timer.running && timer.elapsedSec === 0)) {
+            plugin.stop().catch(() => {});
+          } else {
+            const totalMs = timer.mode === "countdown" ? (timer.durationSec * 1000) : (3600 * 1000);
+            const posMs = timer.mode === "countdown"
+              ? Math.max(0, (timer.durationSec - timer.remainingSec) * 1000)
+              : ((timer.elapsedSec % 3600) * 1000);
+            plugin.update({
+              title: goalTitle,
+              body: (timer.running ? "Focusing • " : "Paused • ") + timeText,
+              running: !!timer.running,
+              durationMs: totalMs,
+              positionMs: posMs
+            }).catch(() => {});
+          }
+        } catch (e) {}
       }
 
       // =========================================================================
@@ -1329,23 +1395,24 @@
           if (!res.ok) throw new Error("HTTP " + res.status);
           const remote = await res.json();
           const timeLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-          if (remote && Array.isArray(remote.goals)) {
-            if ((remote.updatedAt || 0) > (state.updatedAt || 0)) {
-              state.goals = remote.goals;
+          if (remote && typeof remote.updatedAt === "number") {
+            const remoteGoals = Array.isArray(remote.goals) ? remote.goals : [];
+            if (remote.updatedAt > (state.updatedAt || 0)) {
+              state.goals = remoteGoals;
               state.globalDailyCapSec = remote.globalDailyCapSec || 0;
               if (remote.selectedGoalId) state.selectedGoalId = remote.selectedGoalId;
               state.updatedAt = remote.updatedAt;
               safeStore.set(STORAGE_KEY, JSON.stringify(state));
               renderAll();
               if (!silent) showToast("Updated from cloud");
-            } else if ((state.updatedAt || 0) > (remote.updatedAt || 0)) {
+            } else if ((state.updatedAt || 0) > remote.updatedAt) {
               await pushStateToCloud(true);
               return;
             } else if (!silent) {
               showToast("Already up to date");
             }
           } else if (state.goals.length > 0) {
-            // Cloud room is empty; initialize it with current device's data
+            // Cloud room is uninitialized; push current device's data
             await pushStateToCloud(true);
             return;
           }
@@ -1604,6 +1671,7 @@
         }
         updateTimerUI();
         syncMediaSessionMetadata(false);
+        if (timer.running) syncNativeNotification("running");
       }
 
       function startTimer() {
@@ -1621,6 +1689,7 @@
         startSilentAudioAnchor();
         updateTimerUI();
         syncMediaSessionMetadata(true);
+        syncNativeNotification("running");
         timer.intervalId = setInterval(tickTimer, 500);
       }
 
@@ -1632,6 +1701,7 @@
         pauseSilentAudioAnchor();
         updateTimerUI();
         syncMediaSessionMetadata(true);
+        syncNativeNotification("paused");
       }
 
       function resetTimer() {
@@ -1641,6 +1711,7 @@
         persistTimerState();
         updateTimerUI();
         syncMediaSessionMetadata(true);
+        syncNativeNotification("stop");
       }
 
       function saveCurrentTimerSession() {
@@ -2082,9 +2153,10 @@
         } else if (action === "delete") {
           pushHistory("Delete " + goal.title);
           state.goals = state.goals.filter(g => g.id !== id);
-          saveState();
+          saveState(true);
           renderAll();
           showToast("Deleted " + goal.title);
+          if (getFirebaseEndpoint()) pushStateToCloud(true);
         }
       });
 
@@ -2203,6 +2275,16 @@
         syncConfig.roomId = room;
         saveSyncConfig();
         await pullStateFromCloud(false);
+      });
+
+      document.getElementById("pushCloudBtn").addEventListener("click", async () => {
+        if (!getFirebaseEndpoint()) {
+          showToast("Connect a Firebase URL and Sync ID first");
+          return;
+        }
+        state.updatedAt = Date.now();
+        safeStore.set(STORAGE_KEY, JSON.stringify(state));
+        await pushStateToCloud(false);
       });
 
       document.getElementById("pullCloudBtn").addEventListener("click", async () => {
@@ -2384,6 +2466,7 @@
       // Initialize
       document.getElementById("todayDateLabel").textContent = "Today: " + todayStr();
       initMediaSession();
+      initNativeFocusTimer();
       restorePersistedTimer();
       updateOnlineStatus();
       initPWA();
@@ -2391,6 +2474,11 @@
       if (getFirebaseEndpoint()) {
         pullStateFromCloud(true);
       }
+      setInterval(() => {
+        if (!document.hidden && navigator.onLine && getFirebaseEndpoint()) {
+          pullStateFromCloud(true);
+        }
+      }, 8000);
     })();
   </script>
 </body>
