@@ -1035,6 +1035,75 @@
       }
 
       let nativeActionListenerAttached = false;
+      let syncingFromNative = false;
+
+      async function reconcileWithNativeService() {
+        const plugin = getNativeFocusTimer();
+        if (!plugin || typeof plugin.getState !== "function") return false;
+        try {
+          const nativeState = await plugin.getState();
+          if (!nativeState || !nativeState.initialized) return false;
+
+          syncingFromNative = true;
+          try {
+            // 1. Apply any sessions saved or auto-completed natively while WebView was asleep
+            if (Array.isArray(nativeState.pendingLogs) && nativeState.pendingLogs.length > 0) {
+              nativeState.pendingLogs.forEach(item => {
+                const sec = Number(item.seconds) || 0;
+                const gId = item.goalId || state.selectedGoalId;
+                if (sec > 0 && state.goals.some(g => g.id === gId)) {
+                  logTimeToGoal(gId, sec, item.label || ("Logged " + formatDuration(sec) + " in background"));
+                }
+              });
+            }
+
+            // 2. Sync live timer state from native Java engine into WebView UI
+            if (nativeState.goalId && state.goals.some(g => g.id === nativeState.goalId)) {
+              state.selectedGoalId = nativeState.goalId;
+            }
+            timer.mode = nativeState.mode || timer.mode;
+            timer.durationSec = Number(nativeState.durationSec) || timer.durationSec;
+            timer.remainingSec = typeof nativeState.remainingSec === "number" ? nativeState.remainingSec : timer.remainingSec;
+            timer.elapsedSec = typeof nativeState.elapsedSec === "number" ? nativeState.elapsedSec : timer.elapsedSec;
+
+            if (timer.mode === "stopwatch") {
+              document.getElementById("modeStopwatch").classList.add("active");
+              document.getElementById("modeCountdown").classList.remove("active");
+              document.getElementById("countdownPresets").style.display = "none";
+            } else {
+              document.getElementById("modeCountdown").classList.add("active");
+              document.getElementById("modeStopwatch").classList.remove("active");
+              document.getElementById("countdownPresets").style.display = "block";
+            }
+
+            const shouldRun = !!nativeState.running;
+            if (shouldRun && !timer.running) {
+              timer.running = true;
+              timer.lastTickMs = Date.now();
+              clearInterval(timer.intervalId);
+              timer.intervalId = setInterval(tickTimer, 500);
+            } else if (!shouldRun && timer.running) {
+              timer.running = false;
+              clearInterval(timer.intervalId);
+              timer.intervalId = null;
+            } else if (shouldRun) {
+              timer.lastTickMs = Date.now();
+            }
+
+            persistTimerState();
+            renderTimerGoalDropdown();
+            updateTimerUI();
+            syncMediaSessionMetadata(true);
+          } finally {
+            syncingFromNative = false;
+          }
+          return true;
+        } catch (e) {
+          syncingFromNative = false;
+          return false;
+        }
+      }
+
       function initNativeFocusTimer() {
         const plugin = getNativeFocusTimer();
         if (!plugin || nativeActionListenerAttached) return;
@@ -1045,21 +1114,27 @@
           }
           if (typeof plugin.addListener === "function") {
             plugin.addListener("timerAction", (data) => {
-              const act = data && data.action;
-              if (act === "toggle") {
-                if (timer.running) pauseTimer();
-                else startTimer();
-              } else if (act === "save") {
-                saveCurrentTimerSession();
-              } else if (act === "reset") {
-                resetTimer();
-              }
+              // Native Java service already executed the state transition; sync WebView immediately
+              reconcileWithNativeService().then(didSync => {
+                if (!didSync) {
+                  const act = data && data.action;
+                  if (act === "toggle") {
+                    if (timer.running) pauseTimer();
+                    else startTimer();
+                  } else if (act === "save") {
+                    saveCurrentTimerSession();
+                  } else if (act === "reset") {
+                    resetTimer();
+                  }
+                }
+              });
             });
           }
         } catch (e) {}
       }
 
       function syncNativeNotification(forceState) {
+        if (syncingFromNative) return;
         const plugin = getNativeFocusTimer();
         if (!plugin) return;
         try {
@@ -1084,7 +1159,12 @@
               body: statePrefix + timeText,
               running: !!timer.running,
               durationMs: totalMs,
-              positionMs: posMs
+              positionMs: posMs,
+              mode: timer.mode,
+              durationSec: timer.durationSec,
+              remainingSec: timer.remainingSec,
+              elapsedSec: timer.elapsedSec,
+              goalId: state.selectedGoalId
             }).catch(() => {});
           }
         } catch (e) {}
@@ -2260,10 +2340,12 @@
       // Keep UI & cloud sync updated when switching back to app
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden) {
-          if (timer.running) {
-            tickTimer();
-            syncMediaSessionMetadata(true);
-          }
+          reconcileWithNativeService().then(didSync => {
+            if (!didSync && timer.running) {
+              tickTimer();
+              syncMediaSessionMetadata(true);
+            }
+          });
           if (getFirebaseEndpoint()) pullStateFromCloud(true);
         } else {
           persistTimerState();
@@ -2624,6 +2706,7 @@
       updateOnlineStatus();
       initPWA();
       renderAll();
+      reconcileWithNativeService();
       if (getFirebaseEndpoint()) {
         pullStateFromCloud(true);
       }
