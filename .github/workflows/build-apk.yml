@@ -240,6 +240,11 @@ jobs:
           import android.graphics.Color;
           import android.graphics.Paint;
           import android.graphics.RectF;
+          import android.media.AudioAttributes;
+          import android.media.AudioFocusRequest;
+          import android.media.AudioFormat;
+          import android.media.AudioManager;
+          import android.media.AudioTrack;
           import android.media.MediaMetadata;
           import android.media.session.MediaSession;
           import android.media.session.PlaybackState;
@@ -259,14 +264,147 @@ jobs:
               private MediaSession mediaSession;
               private Bitmap brandArtwork;
               private PowerManager.WakeLock wakeLock;
+              private AudioTrack silentAudioTrack;
+              private Thread silentAudioThread;
+              private volatile boolean keepAudioLoopRunning = false;
+              private AudioManager audioManager;
+              private AudioFocusRequest audioFocusRequest;
+              private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener = focusChange -> {
+                  if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+                      // Another audio app stopped or paused; immediately reclaim Bluetooth media buttons
+                      reclaimMediaSessionFocus();
+                  }
+              };
 
               @Override
               public void onCreate() {
                   super.onCreate();
+                  audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
                   createNotificationChannel();
                   brandArtwork = createBrandBitmap();
                   initMediaSession();
                   acquireServiceWakeLock();
+                  requestMediaAudioFocus();
+                  startSilentAudioTrackLoop();
+              }
+
+              private void requestMediaAudioFocus() {
+                  if (audioManager == null) return;
+                  try {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                          if (audioFocusRequest == null) {
+                              AudioAttributes attrs = new AudioAttributes.Builder()
+                                  .setUsage(AudioAttributes.USAGE_MEDIA)
+                                  .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                  .build();
+                              audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                                  .setAudioAttributes(attrs)
+                                  .setWillPauseWhenDucked(false)
+                                  .setAcceptsDelayedFocusGain(true)
+                                  .setOnAudioFocusChangeListener(audioFocusChangeListener)
+                                  .build();
+                          }
+                          audioManager.requestAudioFocus(audioFocusRequest);
+                      } else {
+                          audioManager.requestAudioFocus(
+                              audioFocusChangeListener,
+                              AudioManager.STREAM_MUSIC,
+                              AudioManager.AUDIOFOCUS_GAIN
+                          );
+                      }
+                  } catch (Exception ignored) {}
+              }
+
+              private void abandonMediaAudioFocus() {
+                  if (audioManager == null) return;
+                  try {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                          audioManager.abandonAudioFocusRequest(audioFocusRequest);
+                      } else {
+                          audioManager.abandonAudioFocus(audioFocusChangeListener);
+                      }
+                  } catch (Exception ignored) {}
+              }
+
+              private void reclaimMediaSessionFocus() {
+                  try {
+                      startSilentAudioTrackLoop();
+                      if (mediaSession != null) {
+                          mediaSession.setActive(false);
+                          mediaSession.setActive(true);
+                      }
+                  } catch (Exception ignored) {}
+              }
+
+              private synchronized void startSilentAudioTrackLoop() {
+                  if (keepAudioLoopRunning && silentAudioThread != null && silentAudioThread.isAlive()) {
+                      return;
+                  }
+                  keepAudioLoopRunning = true;
+                  silentAudioThread = new Thread(() -> {
+                      int sampleRate = 8000;
+                      int minBuf = AudioTrack.getMinBufferSize(
+                          sampleRate,
+                          AudioFormat.CHANNEL_OUT_MONO,
+                          AudioFormat.ENCODING_PCM_16BIT
+                      );
+                      int bufferSize = Math.max(minBuf, sampleRate * 2); // 1 second of 16-bit mono PCM
+                      short[] silenceBuffer = new short[bufferSize / 2];
+
+                      try {
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                              silentAudioTrack = new AudioTrack.Builder()
+                                  .setAudioAttributes(new AudioAttributes.Builder()
+                                      .setUsage(AudioAttributes.USAGE_MEDIA)
+                                      .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                      .build())
+                                  .setAudioFormat(new AudioFormat.Builder()
+                                      .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                      .setSampleRate(sampleRate)
+                                      .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                      .build())
+                                  .setBufferSizeInBytes(bufferSize)
+                                  .setTransferMode(AudioTrack.MODE_STREAM)
+                                  .build();
+                          } else {
+                              silentAudioTrack = new AudioTrack(
+                                  AudioManager.STREAM_MUSIC,
+                                  sampleRate,
+                                  AudioFormat.CHANNEL_OUT_MONO,
+                                  AudioFormat.ENCODING_PCM_16BIT,
+                                  bufferSize,
+                                  AudioTrack.MODE_STREAM
+                              );
+                          }
+
+                          silentAudioTrack.play();
+                          while (keepAudioLoopRunning && !Thread.currentThread().isInterrupted()) {
+                              silentAudioTrack.write(silenceBuffer, 0, silenceBuffer.length);
+                          }
+                      } catch (Exception e) {
+                          // Fallback sleep if audio output is temporarily unavailable
+                      } finally {
+                          try {
+                              if (silentAudioTrack != null) {
+                                  if (silentAudioTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+                                      silentAudioTrack.stop();
+                                  }
+                                  silentAudioTrack.release();
+                                  silentAudioTrack = null;
+                              }
+                          } catch (Exception ignored) {}
+                      }
+                  }, "FocusGoal-SilentAudioLoop");
+                  silentAudioThread.setDaemon(true);
+                  silentAudioThread.start();
+              }
+
+              private synchronized void stopSilentAudioTrackLoop() {
+                  keepAudioLoopRunning = false;
+                  if (silentAudioThread != null) {
+                      silentAudioThread.interrupt();
+                      silentAudioThread = null;
+                  }
               }
 
               private void acquireServiceWakeLock() {
@@ -350,6 +488,8 @@ jobs:
                   if (ACTION_STOP.equals(action)) {
                       FocusTimerWidgetProvider.updateAllWidgets(this, "FocusGoal", "Ready to focus", false);
                       if (mediaSession != null) mediaSession.setActive(false);
+                      stopSilentAudioTrackLoop();
+                      abandonMediaAudioFocus();
                       releaseServiceWakeLock();
                       stopForeground(true);
                       stopSelf();
@@ -357,6 +497,8 @@ jobs:
                   }
 
                   acquireServiceWakeLock();
+                  requestMediaAudioFocus();
+                  startSilentAudioTrackLoop();
 
                   if (ACTION_TOGGLE.equals(action)) {
                       FocusTimerPlugin.emitAction("toggle");
@@ -386,8 +528,8 @@ jobs:
                   FocusTimerWidgetProvider.updateAllWidgets(this, title, body, running);
 
                   Notification notification = buildMediaNotification(title, body, running);
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                      startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                      startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
                   } else {
                       startForeground(NOTIF_ID, notification);
                   }
@@ -504,6 +646,8 @@ jobs:
 
               @Override
               public void onDestroy() {
+                  stopSilentAudioTrackLoop();
+                  abandonMediaAudioFocus();
                   releaseServiceWakeLock();
                   if (mediaSession != null) {
                       mediaSession.setActive(false);
@@ -628,7 +772,7 @@ jobs:
           perms = (
               '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n'
               '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n'
-              '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />\n'
+              '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n'
               '    <uses-permission android:name="android.permission.WAKE_LOCK" />'
           )
           xml = xml.replace('<uses-permission android:name="android.permission.INTERNET" />', '<uses-permission android:name="android.permission.INTERNET" />\n' + perms)
@@ -637,9 +781,7 @@ jobs:
               '            android:name=".FocusTimerService"\n'
               '            android:enabled="true"\n'
               '            android:exported="false"\n'
-              '            android:foregroundServiceType="specialUse">\n'
-              '            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Active user-initiated study countdown timer" />\n'
-              '        </service>\n'
+              '            android:foregroundServiceType="mediaPlayback" />\n'
               '        <receiver\n'
               '            android:name=".FocusTimerWidgetProvider"\n'
               '            android:exported="true">\n'
