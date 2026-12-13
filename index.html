@@ -155,6 +155,17 @@
       border-radius: 99px;
     }
 
+    .sync-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--text-muted);
+      display: inline-block;
+    }
+    .sync-dot.active { background: var(--success); }
+    .sync-dot.syncing { background: var(--warning); }
+    .sync-dot.error { background: var(--danger); }
+
     .offline-pill {
       display: none;
       background: var(--warning-soft);
@@ -491,19 +502,20 @@
       border: 1px solid var(--border);
       border-radius: 18px;
       width: 100%;
-      max-width: 480px;
+      max-width: 500px;
       max-height: 90vh;
       overflow-y: auto;
       padding: 22px;
       box-shadow: 0 20px 45px rgba(0,0,0,0.25);
     }
 
-    .modal h2 { font-size: 1.15rem; margin-bottom: 14px; }
+    .modal h2 { font-size: 1.15rem; margin-bottom: 12px; }
+    .modal h3 { font-size: 0.94rem; margin: 14px 0 6px; }
     .form-group { margin-bottom: 13px; }
     .form-group label { display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 5px; color: var(--text-muted); }
     .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
-    .form-group input, .form-group select {
+    .form-group input, .form-group select, .form-group textarea {
       width: 100%;
       padding: 10px 12px;
       border-radius: 10px;
@@ -511,6 +523,21 @@
       background: var(--surface);
       color: var(--text);
       font-size: 16px;
+      font-family: inherit;
+    }
+
+    .sync-box {
+      background: var(--surface-2);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+
+    .sync-btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
     }
 
     .quick-dates { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
@@ -594,6 +621,10 @@
       <div class="header-actions">
         <span id="offlineBadge" class="offline-pill">Offline Mode</span>
         <button id="installBtn" class="btn-primary" style="display:none;">Install App</button>
+        <button id="syncBtn" title="Sync & Backup Across Devices">
+          <span id="syncDot" class="sync-dot"></span>
+          Sync
+        </button>
         <button id="undoBtn" title="Undo (Ctrl+Z)" disabled>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
           Undo <span id="undoCount" class="badge-count">0</span>
@@ -677,7 +708,7 @@
 
         <div class="lockscreen-note">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <span>Lock-screen & notification controls active when running: <strong>Play/Pause</strong>, <strong>Prev</strong> (Reset), <strong>Next</strong> (Save).</span>
+          <span>Auto-saves running timer if closed. Lock-screen & speaker buttons: <strong>Play/Pause</strong>, <strong>Prev</strong> (Reset), <strong>Next</strong> (Save).</span>
         </div>
 
         <div class="timer-telemetry" id="timerTelemetry">
@@ -798,6 +829,58 @@
     </div>
   </div>
 
+  <!-- Sync & Backup Modal -->
+  <div id="syncModal" class="modal-backdrop">
+    <div class="modal">
+      <h2>Sync Across Devices</h2>
+
+      <!-- Option A: Automatic Cloud Sync via Firebase -->
+      <div class="sync-box">
+        <h3 style="margin-top:0;">1. Automatic Cloud Sync (Firebase)</h3>
+        <p style="font-size:0.81rem;color:var(--text-muted);margin-bottom:10px;">
+          Paste your free Firebase Realtime Database URL and a shared Sync ID on both your iPad and Android phone to sync automatically.
+        </p>
+        <div class="form-group">
+          <label for="firebaseUrlInput">Firebase Database URL</label>
+          <input id="firebaseUrlInput" type="url" placeholder="https://your-project-default-rtdb.firebaseio.com" />
+        </div>
+        <div class="form-group" style="margin-bottom:8px;">
+          <label for="syncRoomIdInput">Personal Sync ID (use same ID on all devices)</label>
+          <input id="syncRoomIdInput" type="text" placeholder="e.g., rishab-study-2026" />
+        </div>
+        <div id="cloudSyncStatusText" style="font-size:0.78rem;color:var(--text-muted);margin-bottom:8px;">Not connected</div>
+        <div class="sync-btn-row">
+          <button type="button" id="saveCloudSyncBtn" class="btn-primary">Connect & Sync Now</button>
+          <button type="button" id="pullCloudBtn">Pull Latest</button>
+          <button type="button" id="disconnectCloudBtn" class="btn-danger-ghost">Disconnect</button>
+        </div>
+      </div>
+
+      <!-- Option B: Instant Offline Copy/Paste or File Transfer -->
+      <div class="sync-box" style="margin-bottom:0;">
+        <h3 style="margin-top:0;">2. Offline Quick Transfer (No Account Needed)</h3>
+        <p style="font-size:0.81rem;color:var(--text-muted);margin-bottom:10px;">
+          Copy a sync code or download a backup file to send via Telegram/WhatsApp to your other device.
+        </p>
+        <div class="sync-btn-row" style="margin-bottom:10px;">
+          <button type="button" id="copySyncCodeBtn">Copy Sync Code</button>
+          <button type="button" id="exportJsonBtn">Download Backup (.json)</button>
+          <button type="button" id="importJsonTriggerBtn">Load Backup File</button>
+          <input id="importJsonFileInput" type="file" accept=".json,application/json" style="display:none;" />
+        </div>
+        <div class="form-group" style="margin-bottom:6px;">
+          <label for="pasteSyncCodeInput">Paste Sync Code from another device</label>
+          <textarea id="pasteSyncCodeInput" rows="2" placeholder="Paste code here and tap Apply Code..."></textarea>
+        </div>
+        <button type="button" id="applySyncCodeBtn" class="btn-success">Apply Sync Code</button>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" id="closeSyncModal">Close</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
 
   <script>
@@ -810,10 +893,15 @@
         },
         set(key, val) {
           try { window.localStorage.setItem(key, val); } catch (e) { memoryFallback[key] = val; }
+        },
+        remove(key) {
+          try { window.localStorage.removeItem(key); } catch (e) { delete memoryFallback[key]; }
         }
       };
 
       const STORAGE_KEY = "focusgoal_data_v1";
+      const TIMER_STORAGE_KEY = "focusgoal_active_timer_v1";
+      const SYNC_CONFIG_KEY = "focusgoal_cloud_sync_v1";
       const COLORS = ["#2563eb", "#10b981", "#8b5cf6", "#f59e0b", "#ec4899", "#06b6d4", "#ef4444"];
 
       function todayStr() {
@@ -878,15 +966,14 @@
         writeStr(8, "WAVE");
         writeStr(12, "fmt ");
         view.setUint32(16, 16, true);
-        view.setUint16(20, 1, true); // PCM
-        view.setUint16(22, 1, true); // Mono
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
         view.setUint32(24, sampleRate, true);
         view.setUint32(28, sampleRate * 2, true);
         view.setUint16(32, 2, true);
         view.setUint16(34, 16, true);
         writeStr(36, "data");
         view.setUint32(40, dataSize, true);
-        // Samples default to 0 (digital silence)
 
         const bytes = new Uint8Array(buffer);
         let binary = "";
@@ -993,6 +1080,7 @@
         filter: "all",
         globalDailyCapSec: 0,
         selectedGoalId: "g1",
+        updatedAt: 0,
         goals: [
           {
             id: "g1",
@@ -1034,7 +1122,7 @@
       let redoStack = [];
       const MAX_HISTORY = 40;
 
-      // Timer Runtime State (wall-clock anchored so background throttling stays accurate)
+      // Timer Runtime State (persisted to localStorage so closing/reopening resumes seamlessly)
       let timer = {
         mode: "countdown", // 'countdown' | 'stopwatch'
         durationSec: 25 * 60,
@@ -1045,8 +1133,188 @@
         lastTickMs: 0
       };
 
-      function saveState() {
+      function persistTimerState() {
+        try {
+          safeStore.set(TIMER_STORAGE_KEY, JSON.stringify({
+            mode: timer.mode,
+            durationSec: timer.durationSec,
+            remainingSec: timer.remainingSec,
+            elapsedSec: timer.elapsedSec,
+            running: timer.running,
+            savedAtMs: Date.now(),
+            goalId: state.selectedGoalId
+          }));
+        } catch (e) {}
+      }
+
+      function restorePersistedTimer() {
+        try {
+          const raw = safeStore.get(TIMER_STORAGE_KEY);
+          if (!raw) return;
+          const saved = JSON.parse(raw);
+          if (!saved || !saved.mode) return;
+
+          timer.mode = saved.mode;
+          timer.durationSec = saved.durationSec || 25 * 60;
+          timer.remainingSec = typeof saved.remainingSec === "number" ? saved.remainingSec : timer.durationSec;
+          timer.elapsedSec = saved.elapsedSec || 0;
+
+          if (saved.goalId && state.goals.some(g => g.id === saved.goalId)) {
+            state.selectedGoalId = saved.goalId;
+          }
+
+          if (timer.mode === "stopwatch") {
+            document.getElementById("modeStopwatch").classList.add("active");
+            document.getElementById("modeCountdown").classList.remove("active");
+            document.getElementById("countdownPresets").style.display = "none";
+          } else {
+            document.getElementById("modeCountdown").classList.add("active");
+            document.getElementById("modeStopwatch").classList.remove("active");
+            document.getElementById("countdownPresets").style.display = "block";
+          }
+
+          if (saved.running && saved.savedAtMs) {
+            const awaySec = Math.max(0, Math.floor((Date.now() - saved.savedAtMs) / 1000));
+            if (timer.mode === "countdown") {
+              if (awaySec >= timer.remainingSec) {
+                const totalToLog = timer.elapsedSec + timer.remainingSec;
+                timer.running = false;
+                timer.remainingSec = timer.durationSec;
+                timer.elapsedSec = 0;
+                persistTimerState();
+                if (totalToLog > 0 && state.goals.length) {
+                  setTimeout(() => {
+                    logTimeToGoal(state.selectedGoalId, totalToLog, "Auto-logged completed countdown (" + formatDuration(totalToLog) + ")");
+                  }, 300);
+                }
+                return;
+              } else {
+                timer.remainingSec -= awaySec;
+                timer.elapsedSec += awaySec;
+              }
+            } else {
+              timer.elapsedSec += awaySec;
+            }
+
+            // Resume live ticking automatically
+            timer.running = true;
+            timer.lastTickMs = Date.now();
+            persistTimerState();
+            timer.intervalId = setInterval(tickTimer, 500);
+            setTimeout(() => showToast("Resumed active timer (" + formatClock(timer.elapsedSec) + " elapsed)"), 350);
+          } else if (timer.elapsedSec > 0) {
+            setTimeout(() => showToast("Restored paused timer (" + formatClock(timer.elapsedSec) + " unsaved)"), 350);
+          }
+        } catch (e) {}
+      }
+
+      // =========================================================================
+      // CROSS-DEVICE CLOUD SYNC (FIREBASE REALTIME DB) + OFFLINE CODE/FILE SYNC
+      // =========================================================================
+      function loadSyncConfig() {
+        try {
+          const raw = safeStore.get(SYNC_CONFIG_KEY);
+          return raw ? JSON.parse(raw) : { dbUrl: "", roomId: "" };
+        } catch (e) {
+          return { dbUrl: "", roomId: "" };
+        }
+      }
+
+      let syncConfig = loadSyncConfig();
+      let cloudPushDebounce = null;
+
+      function saveSyncConfig() {
+        safeStore.set(SYNC_CONFIG_KEY, JSON.stringify(syncConfig));
+      }
+
+      function setSyncIndicator(status, text) {
+        const dot = document.getElementById("syncDot");
+        const statusEl = document.getElementById("cloudSyncStatusText");
+        if (dot) {
+          dot.className = "sync-dot" + (status ? " " + status : "");
+        }
+        if (statusEl && text) {
+          statusEl.textContent = text;
+        }
+      }
+
+      function getFirebaseEndpoint() {
+        if (!syncConfig.dbUrl || !syncConfig.roomId) return null;
+        const cleanUrl = syncConfig.dbUrl.trim().replace(/\/+$/, "");
+        const cleanRoom = encodeURIComponent(syncConfig.roomId.trim().replace(/[^a-zA-Z0-9_-]/g, "_"));
+        if (!cleanUrl.startsWith("https://")) return null;
+        return cleanUrl + "/focusgoal_rooms/" + cleanRoom + ".json";
+      }
+
+      async function pushStateToCloud(silent = true) {
+        const endpoint = getFirebaseEndpoint();
+        if (!endpoint || !navigator.onLine) return;
+        setSyncIndicator("syncing", "Syncing to cloud...");
+        try {
+          const payload = {
+            updatedAt: state.updatedAt || Date.now(),
+            globalDailyCapSec: state.globalDailyCapSec,
+            selectedGoalId: state.selectedGoalId,
+            goals: state.goals
+          };
+          const res = await fetch(endpoint, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const timeLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          setSyncIndicator("active", "Synced at " + timeLabel + " (Room: " + syncConfig.roomId + ")");
+          if (!silent) showToast("Synced to cloud");
+        } catch (e) {
+          setSyncIndicator("error", "Cloud sync failed — check Database URL & rules");
+          if (!silent) showToast("Cloud sync error — verify URL");
+        }
+      }
+
+      async function pullStateFromCloud(silent = true) {
+        const endpoint = getFirebaseEndpoint();
+        if (!endpoint || !navigator.onLine) return;
+        setSyncIndicator("syncing", "Checking cloud...");
+        try {
+          const res = await fetch(endpoint);
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const remote = await res.json();
+          const timeLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          if (remote && Array.isArray(remote.goals)) {
+            if ((remote.updatedAt || 0) > (state.updatedAt || 0)) {
+              state.goals = remote.goals;
+              state.globalDailyCapSec = remote.globalDailyCapSec || 0;
+              if (remote.selectedGoalId) state.selectedGoalId = remote.selectedGoalId;
+              state.updatedAt = remote.updatedAt;
+              safeStore.set(STORAGE_KEY, JSON.stringify(state));
+              renderAll();
+              if (!silent) showToast("Updated from cloud");
+            } else if ((state.updatedAt || 0) > (remote.updatedAt || 0)) {
+              await pushStateToCloud(true);
+              return;
+            } else if (!silent) {
+              showToast("Already up to date");
+            }
+          } else if (state.goals.length > 0) {
+            // Cloud room is empty; initialize it with current device's data
+            await pushStateToCloud(true);
+            return;
+          }
+          setSyncIndicator("active", "Synced at " + timeLabel + " (Room: " + syncConfig.roomId + ")");
+        } catch (e) {
+          setSyncIndicator("error", "Could not reach Firebase URL");
+          if (!silent) showToast("Could not pull from cloud");
+        }
+      }
+
+      function saveState(skipCloud = false) {
+        state.updatedAt = Date.now();
         safeStore.set(STORAGE_KEY, JSON.stringify(state));
+        if (!skipCloud && getFirebaseEndpoint()) {
+          clearTimeout(cloudPushDebounce);
+          cloudPushDebounce = setTimeout(() => pushStateToCloud(true), 800);
+        }
       }
 
       function pushHistory(label) {
@@ -1251,9 +1519,10 @@
         btn.textContent = timer.running ? "Pause" : "Start Timer";
         status.textContent = timer.running
           ? (timer.mode === "countdown" ? "Focusing..." : "Counting up...")
-          : "Ready to focus";
+          : (timer.elapsedSec > 0 ? "Paused (" + formatClock(timer.elapsedSec) + " unsaved)" : "Ready to focus");
       }
 
+      let lastPersistSec = 0;
       function tickTimer() {
         if (!timer.running) return;
         const now = Date.now();
@@ -1270,6 +1539,7 @@
             pauseTimer();
             timer.remainingSec = timer.durationSec;
             timer.elapsedSec = 0;
+            persistTimerState();
             updateTimerUI();
             syncMediaSessionMetadata(true);
             playChime();
@@ -1278,6 +1548,11 @@
           }
         } else {
           timer.elapsedSec += deltaSec;
+        }
+
+        if (Math.abs(timer.elapsedSec - lastPersistSec) >= 5) {
+          lastPersistSec = timer.elapsedSec;
+          persistTimerState();
         }
         updateTimerUI();
         syncMediaSessionMetadata(false);
@@ -1294,6 +1569,7 @@
         }
         timer.running = true;
         timer.lastTickMs = Date.now();
+        persistTimerState();
         startSilentAudioAnchor();
         updateTimerUI();
         syncMediaSessionMetadata(true);
@@ -1304,6 +1580,7 @@
         timer.running = false;
         clearInterval(timer.intervalId);
         timer.intervalId = null;
+        persistTimerState();
         pauseSilentAudioAnchor();
         updateTimerUI();
         syncMediaSessionMetadata(true);
@@ -1313,6 +1590,7 @@
         pauseTimer();
         timer.remainingSec = timer.durationSec;
         timer.elapsedSec = 0;
+        persistTimerState();
         updateTimerUI();
         syncMediaSessionMetadata(true);
       }
@@ -1326,6 +1604,7 @@
         pauseTimer();
         timer.remainingSec = timer.durationSec;
         timer.elapsedSec = 0;
+        persistTimerState();
         updateTimerUI();
         syncMediaSessionMetadata(true);
         logTimeToGoal(state.selectedGoalId, secToSave, "Logged " + formatDuration(secToSave));
@@ -1338,6 +1617,7 @@
         timer.durationSec = mins * 60;
         timer.remainingSec = mins * 60;
         timer.elapsedSec = 0;
+        persistTimerState();
         document.getElementById("modeCountdown").classList.add("active");
         document.getElementById("modeStopwatch").classList.remove("active");
         document.getElementById("countdownPresets").style.display = "block";
@@ -1610,7 +1890,7 @@
       // Event Wiring
       document.getElementById("themeBtn").addEventListener("click", () => {
         state.theme = state.theme === "dark" ? "light" : "dark";
-        saveState();
+        saveState(true);
         applyTheme();
       });
 
@@ -1633,6 +1913,7 @@
         timer.mode = "countdown";
         timer.remainingSec = timer.durationSec;
         timer.elapsedSec = 0;
+        persistTimerState();
         document.getElementById("modeCountdown").classList.add("active");
         document.getElementById("modeStopwatch").classList.remove("active");
         document.getElementById("countdownPresets").style.display = "block";
@@ -1644,6 +1925,7 @@
         pauseTimer();
         timer.mode = "stopwatch";
         timer.elapsedSec = 0;
+        persistTimerState();
         document.getElementById("modeStopwatch").classList.add("active");
         document.getElementById("modeCountdown").classList.remove("active");
         document.getElementById("countdownPresets").style.display = "none";
@@ -1653,6 +1935,7 @@
 
       document.getElementById("goalSelect").addEventListener("change", e => {
         state.selectedGoalId = e.target.value;
+        persistTimerState();
         saveState();
         renderAll();
       });
@@ -1702,13 +1985,21 @@
       document.getElementById("saveSessionBtn").addEventListener("click", saveCurrentTimerSession);
       document.getElementById("resetTimerBtn").addEventListener("click", resetTimer);
 
-      // Keep UI in sync immediately when returning from lock screen / background tab
+      // Keep UI & cloud sync updated when switching back to app
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden && timer.running) {
-          tickTimer();
-          syncMediaSessionMetadata(true);
+        if (!document.hidden) {
+          if (timer.running) {
+            tickTimer();
+            syncMediaSessionMetadata(true);
+          }
+          if (getFirebaseEndpoint()) pullStateFromCloud(true);
+        } else {
+          persistTimerState();
         }
       });
+
+      window.addEventListener("pagehide", persistTimerState);
+      window.addEventListener("beforeunload", persistTimerState);
 
       // Filter Tabs
       document.querySelectorAll(".filter-tab").forEach(tab => {
@@ -1716,7 +2007,7 @@
           document.querySelectorAll(".filter-tab").forEach(t => t.classList.remove("active"));
           tab.classList.add("active");
           state.filter = tab.dataset.filter;
-          saveState();
+          saveState(true);
           renderGoalsList();
         });
       });
@@ -1732,6 +2023,7 @@
 
         if (action === "select") {
           state.selectedGoalId = id;
+          persistTimerState();
           saveState();
           renderAll();
           showToast("Selected: " + goal.title);
@@ -1809,6 +2101,7 @@
           };
           state.goals.push(newGoal);
           state.selectedGoalId = newGoal.id;
+          persistTimerState();
           showToast("Goal created");
         }
 
@@ -1839,13 +2132,142 @@
         showToast("Overall daily limit saved");
       });
 
+      // Sync Modal Events
+      document.getElementById("syncBtn").addEventListener("click", () => {
+        document.getElementById("firebaseUrlInput").value = syncConfig.dbUrl || "";
+        document.getElementById("syncRoomIdInput").value = syncConfig.roomId || "";
+        document.getElementById("pasteSyncCodeInput").value = "";
+        document.getElementById("syncModal").classList.add("open");
+      });
+
+      document.getElementById("closeSyncModal").addEventListener("click", () => {
+        document.getElementById("syncModal").classList.remove("open");
+      });
+
+      document.getElementById("saveCloudSyncBtn").addEventListener("click", async () => {
+        const url = document.getElementById("firebaseUrlInput").value.trim();
+        const room = document.getElementById("syncRoomIdInput").value.trim();
+        if (!url.startsWith("https://") || !room) {
+          showToast("Enter a valid https:// Firebase URL and Sync ID");
+          return;
+        }
+        syncConfig.dbUrl = url;
+        syncConfig.roomId = room;
+        saveSyncConfig();
+        await pullStateFromCloud(false);
+      });
+
+      document.getElementById("pullCloudBtn").addEventListener("click", async () => {
+        if (!getFirebaseEndpoint()) {
+          showToast("Connect a Firebase URL and Sync ID first");
+          return;
+        }
+        await pullStateFromCloud(false);
+      });
+
+      document.getElementById("disconnectCloudBtn").addEventListener("click", () => {
+        syncConfig = { dbUrl: "", roomId: "" };
+        saveSyncConfig();
+        document.getElementById("firebaseUrlInput").value = "";
+        document.getElementById("syncRoomIdInput").value = "";
+        setSyncIndicator("", "Not connected");
+        showToast("Disconnected cloud sync");
+      });
+
+      function importBackupObject(parsed) {
+        if (!parsed || !Array.isArray(parsed.goals)) {
+          showToast("Invalid backup data");
+          return false;
+        }
+        pushHistory("Import backup");
+        state.goals = parsed.goals;
+        state.globalDailyCapSec = parsed.globalDailyCapSec || 0;
+        if (parsed.selectedGoalId) state.selectedGoalId = parsed.selectedGoalId;
+        saveState();
+        renderAll();
+        showToast("Imported " + state.goals.length + " goals successfully");
+        return true;
+      }
+
+      document.getElementById("copySyncCodeBtn").addEventListener("click", async () => {
+        const payload = JSON.stringify({
+          goals: state.goals,
+          globalDailyCapSec: state.globalDailyCapSec,
+          selectedGoalId: state.selectedGoalId
+        });
+        const code = "FG1:" + btoa(unescape(encodeURIComponent(payload)));
+        try {
+          await navigator.clipboard.writeText(code);
+          showToast("Sync code copied to clipboard");
+        } catch (e) {
+          document.getElementById("pasteSyncCodeInput").value = code;
+          showToast("Sync code placed in text box — copy it from there");
+        }
+      });
+
+      document.getElementById("applySyncCodeBtn").addEventListener("click", () => {
+        const raw = document.getElementById("pasteSyncCodeInput").value.trim();
+        if (!raw) {
+          showToast("Paste a sync code first");
+          return;
+        }
+        try {
+          const clean = raw.startsWith("FG1:") ? raw.slice(4) : raw;
+          const jsonStr = decodeURIComponent(escape(atob(clean)));
+          const parsed = JSON.parse(jsonStr);
+          if (importBackupObject(parsed)) {
+            document.getElementById("syncModal").classList.remove("open");
+          }
+        } catch (e) {
+          showToast("Could not read sync code — check that the full code was copied");
+        }
+      });
+
+      document.getElementById("exportJsonBtn").addEventListener("click", () => {
+        const payload = JSON.stringify({
+          exportedAt: new Date().toISOString(),
+          globalDailyCapSec: state.globalDailyCapSec,
+          selectedGoalId: state.selectedGoalId,
+          goals: state.goals
+        }, null, 2);
+        const blob = new Blob([payload], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "focusgoal-backup-" + todayStr() + ".json";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast("Downloaded backup file");
+      });
+
+      document.getElementById("importJsonTriggerBtn").addEventListener("click", () => {
+        document.getElementById("importJsonFileInput").click();
+      });
+
+      document.getElementById("importJsonFileInput").addEventListener("change", e => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = ev => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            if (importBackupObject(parsed)) {
+              document.getElementById("syncModal").classList.remove("open");
+            }
+          } catch (err) {
+            showToast("Invalid JSON backup file");
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = "";
+      });
+
       // PWA Setup (Manifest + iPad Apple Touch Icon + Offline Service Worker)
       function initPWA() {
         try {
           const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#2563eb"/><circle cx="256" cy="256" r="150" fill="none" stroke="#ffffff" stroke-width="34"/><polyline points="256 168 256 256 316 296" fill="none" stroke="#ffffff" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
           const iconUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(iconSvg);
 
-          // Generate PNG apple-touch-icon & lock-screen Media Session artwork
           const img = new Image();
           img.onload = () => {
             try {
@@ -1880,12 +2302,13 @@
 
           if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
             const swCode = `
-              const CACHE = 'focusgoal-v2';
+              const CACHE = 'focusgoal-v3';
               self.addEventListener('install', e => {
                 e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./'])).then(() => self.skipWaiting()));
               });
               self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
               self.addEventListener('fetch', e => {
+                if (e.request.url.includes('firebaseio.com')) return;
                 e.respondWith(fetch(e.request).then(res => {
                   const copy = res.clone();
                   caches.open(CACHE).then(c => c.put(e.request, copy));
@@ -1916,16 +2339,23 @@
 
       function updateOnlineStatus() {
         document.getElementById("offlineBadge").classList.toggle("visible", !navigator.onLine);
+        if (navigator.onLine && getFirebaseEndpoint()) {
+          pullStateFromCloud(true);
+        }
       }
       window.addEventListener("online", updateOnlineStatus);
       window.addEventListener("offline", updateOnlineStatus);
 
       // Initialize
       document.getElementById("todayDateLabel").textContent = "Today: " + todayStr();
-      updateOnlineStatus();
       initMediaSession();
+      restorePersistedTimer();
+      updateOnlineStatus();
       initPWA();
       renderAll();
+      if (getFirebaseEndpoint()) {
+        pullStateFromCloud(true);
+      }
     })();
   </script>
 </body>
