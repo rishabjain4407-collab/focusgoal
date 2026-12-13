@@ -951,7 +951,7 @@
       let silentAudio = null;
       let appIconPngUrl = "";
 
-      function createSilentWavDataUrl(durationSec = 2, sampleRate = 8000) {
+      function createSilentWavBlobUrl(durationSec = 10, sampleRate = 8000) {
         const numSamples = durationSec * sampleRate;
         const dataSize = numSamples * 2;
         const buffer = new ArrayBuffer(44 + dataSize);
@@ -975,19 +975,20 @@
         writeStr(36, "data");
         view.setUint32(40, dataSize, true);
 
-        const bytes = new Uint8Array(buffer);
-        let binary = "";
-        for (let i = 0; i < bytes.byteLength; i++) {
-          binary += String.fromCharCode(bytes[i]);
+        // Sub-audible +/-1 LSB (~ -90 dB) so Android Chrome & HyperOS detect active audio energy
+        for (let i = 0; i < numSamples; i++) {
+          view.setInt16(44 + i * 2, i % 2 === 0 ? 1 : -1, true);
         }
-        return "data:audio/wav;base64," + btoa(binary);
+
+        return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
       }
 
       function initMediaSession() {
         try {
-          silentAudio = new Audio(createSilentWavDataUrl(2, 8000));
+          silentAudio = new Audio(createSilentWavBlobUrl(10, 8000));
           silentAudio.loop = true;
-          silentAudio.volume = 0.01;
+          silentAudio.volume = 1.0;
+          silentAudio.muted = false;
           silentAudio.setAttribute("playsinline", "");
         } catch (e) {}
 
@@ -1016,6 +1017,8 @@
       function startSilentAudioAnchor() {
         if (!silentAudio) return;
         try {
+          silentAudio.volume = 1.0;
+          silentAudio.muted = false;
           const playPromise = silentAudio.play();
           if (playPromise && typeof playPromise.catch === "function") {
             playPromise.catch(() => {});
@@ -1041,10 +1044,10 @@
 
           navigator.mediaSession.playbackState = timer.running ? "playing" : "paused";
 
-          if (forceUpdate || !navigator.mediaSession.metadata) {
-            const artwork = appIconPngUrl
-              ? [{ src: appIconPngUrl, sizes: "180x180", type: "image/png" }]
-              : [];
+          const artwork = appIconPngUrl
+            ? [{ src: appIconPngUrl, sizes: "180x180", type: "image/png" }]
+            : [];
+          if (forceUpdate || !navigator.mediaSession.metadata || navigator.mediaSession.metadata.artist !== modeLabel) {
             navigator.mediaSession.metadata = new MediaMetadata({
               title: goalTitle,
               artist: modeLabel,
@@ -2302,7 +2305,7 @@
 
           if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
             const swCode = `
-              const CACHE = 'focusgoal-v3';
+              const CACHE = 'focusgoal-v4';
               self.addEventListener('install', e => {
                 e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./'])).then(() => self.skipWaiting()));
               });
