@@ -197,7 +197,7 @@ jobs:
                   RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.focus_timer_widget);
                   views.setTextViewText(R.id.widget_goal_title, title);
                   views.setTextViewText(R.id.widget_timer_text, body);
-                  views.setTextViewText(R.id.widget_btn_toggle, running ? "Pause" : "Resume");
+                  views.setTextViewText(R.id.widget_btn_toggle, running ? "Pause" : "Start");
 
                   int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
 
@@ -242,6 +242,7 @@ jobs:
           import android.media.session.PlaybackState;
           import android.os.Build;
           import android.os.IBinder;
+          import android.os.PowerManager;
 
           public class FocusTimerService extends Service {
               public static final String CHANNEL_ID = "focusgoal_timer_channel";
@@ -254,6 +255,7 @@ jobs:
 
               private MediaSession mediaSession;
               private Bitmap brandArtwork;
+              private PowerManager.WakeLock wakeLock;
 
               @Override
               public void onCreate() {
@@ -261,6 +263,30 @@ jobs:
                   createNotificationChannel();
                   brandArtwork = createBrandBitmap();
                   initMediaSession();
+                  acquireServiceWakeLock();
+              }
+
+              private void acquireServiceWakeLock() {
+                  try {
+                      if (wakeLock == null) {
+                          PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                          if (pm != null) {
+                              wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FocusGoal::TimerMediaLock");
+                              wakeLock.setReferenceCounted(false);
+                          }
+                      }
+                      if (wakeLock != null && !wakeLock.isHeld()) {
+                          wakeLock.acquire(12 * 60 * 60 * 1000L);
+                      }
+                  } catch (Exception e) {}
+              }
+
+              private void releaseServiceWakeLock() {
+                  try {
+                      if (wakeLock != null && wakeLock.isHeld()) {
+                          wakeLock.release();
+                      }
+                  } catch (Exception e) {}
               }
 
               private Bitmap createBrandBitmap() {
@@ -321,10 +347,13 @@ jobs:
                   if (ACTION_STOP.equals(action)) {
                       FocusTimerWidgetProvider.updateAllWidgets(this, "FocusGoal", "Ready to focus", false);
                       if (mediaSession != null) mediaSession.setActive(false);
+                      releaseServiceWakeLock();
                       stopForeground(true);
                       stopSelf();
                       return START_NOT_STICKY;
                   }
+
+                  acquireServiceWakeLock();
 
                   if (ACTION_TOGGLE.equals(action)) {
                       FocusTimerPlugin.emitAction("toggle");
@@ -412,11 +441,16 @@ jobs:
                       ? new Notification.Builder(this, CHANNEL_ID)
                       : new Notification.Builder(this);
 
+                  Intent stopIntent = new Intent(this, FocusTimerService.class);
+                  stopIntent.setAction(ACTION_STOP);
+                  PendingIntent stopPending = PendingIntent.getService(this, 4, stopIntent, piFlags);
+
                   builder.setContentTitle(title)
                       .setContentText(body)
                       .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                       .setLargeIcon(brandArtwork)
                       .setContentIntent(contentPending)
+                      .setDeleteIntent(stopPending)
                       .setOngoing(running)
                       .setOnlyAlertOnce(true)
                       .setVisibility(Notification.VISIBILITY_PUBLIC);
@@ -429,7 +463,7 @@ jobs:
 
                   builder.addAction(new Notification.Action.Builder(
                       running ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
-                      running ? "Pause" : "Resume",
+                      running ? "Pause" : "Start",
                       togglePending
                   ).build());
 
@@ -467,6 +501,7 @@ jobs:
 
               @Override
               public void onDestroy() {
+                  releaseServiceWakeLock();
                   if (mediaSession != null) {
                       mediaSession.setActive(false);
                       mediaSession.release();
@@ -590,7 +625,8 @@ jobs:
           perms = (
               '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n'
               '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n'
-              '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />'
+              '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />\n'
+              '    <uses-permission android:name="android.permission.WAKE_LOCK" />'
           )
           xml = xml.replace('<uses-permission android:name="android.permission.INTERNET" />', '<uses-permission android:name="android.permission.INTERNET" />\n' + perms)
           components = (
