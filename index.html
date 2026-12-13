@@ -634,6 +634,7 @@
           Redo <span id="redoCount" class="badge-count">0</span>
         </button>
         <button id="globalCapBtn">Daily Limit</button>
+        <button id="soundBtn" aria-label="Toggle Timer Sounds" title="Toggle Timer Sound Effects">Sound: On</button>
         <button id="themeBtn" aria-label="Toggle Theme">Dark Mode</button>
         <button id="newGoalBtn" class="btn-primary">+ New Goal</button>
       </div>
@@ -947,6 +948,81 @@
       }
 
       // =========================================================================
+      // UI & TIMER SOUND EFFECTS ENGINE (START, PAUSE, SAVE, RESET, TAP)
+      // =========================================================================
+      let uiAudioCtx = null;
+
+      function getUiAudioContext() {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return null;
+          if (!uiAudioCtx) {
+            uiAudioCtx = new AudioCtx();
+          }
+          if (uiAudioCtx.state === "suspended") {
+            uiAudioCtx.resume().catch(() => {});
+          }
+          return uiAudioCtx;
+        } catch (e) {
+          return null;
+        }
+      }
+
+      // Unlock AudioContext on first user interaction for iOS Safari & Android WebView
+      ["touchstart", "pointerdown", "keydown"].forEach(evt => {
+        document.addEventListener(evt, () => {
+          getUiAudioContext();
+        }, { once: true, passive: true });
+      });
+
+      function playTimerSound(type) {
+        if (state.soundEnabled === false) return;
+        const ctx = getUiAudioContext();
+        if (!ctx) return;
+
+        try {
+          const now = ctx.currentTime;
+          const playTone = (freq, startOffset, duration, wave = "sine", peakGain = 0.09, endFreq = null) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = wave;
+            osc.frequency.setValueAtTime(freq, now + startOffset);
+            if (endFreq) {
+              osc.frequency.exponentialRampToValueAtTime(endFreq, now + startOffset + duration);
+            }
+            gain.gain.setValueAtTime(0.0001, now + startOffset);
+            gain.gain.linearRampToValueAtTime(peakGain, now + startOffset + 0.012);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + startOffset);
+            osc.stop(now + startOffset + duration + 0.02);
+          };
+
+          if (type === "start") {
+            // Crisp ascending two-note chime (C5 -> G5)
+            playTone(523.25, 0.00, 0.13, "sine", 0.09);
+            playTone(783.99, 0.09, 0.18, "sine", 0.09);
+          } else if (type === "pause") {
+            // Soft descending two-note tone (E5 -> C5)
+            playTone(659.25, 0.00, 0.13, "sine", 0.08);
+            playTone(523.25, 0.09, 0.16, "sine", 0.07);
+          } else if (type === "save") {
+            // Warm uplifting triad arpeggio (C5 -> E5 -> G5)
+            playTone(523.25, 0.00, 0.14, "triangle", 0.09);
+            playTone(659.25, 0.08, 0.14, "triangle", 0.09);
+            playTone(783.99, 0.16, 0.24, "triangle", 0.10);
+          } else if (type === "reset") {
+            // Quick low-sweep reset blip (440Hz -> 240Hz)
+            playTone(440.00, 0.00, 0.16, "sine", 0.07, 240.00);
+          } else if (type === "tap") {
+            // Subtle tactile click for presets / mode switches
+            playTone(660.00, 0.00, 0.055, "sine", 0.045);
+          }
+        } catch (e) {}
+      }
+
+      // =========================================================================
       // NATIVE CAPACITOR ANDROID FOREGROUND NOTIFICATION BRIDGE
       // =========================================================================
       function getNativeFocusTimer() {
@@ -1191,6 +1267,7 @@
       // Default Initial State
       const defaultState = {
         theme: "light",
+        soundEnabled: true,
         filter: "all",
         globalDailyCapSec: 0,
         selectedGoalId: "g1",
@@ -1448,7 +1525,7 @@
 
       function undo() {
         if (!undoStack.length) return;
-        pauseTimer();
+        pauseTimer(true);
         const entry = undoStack.pop();
         redoStack.push({
           label: entry.label,
@@ -1469,7 +1546,7 @@
 
       function redo() {
         if (!redoStack.length) return;
-        pauseTimer();
+        pauseTimer(true);
         const entry = redoStack.pop();
         undoStack.push({
           label: entry.label,
@@ -1651,7 +1728,7 @@
           timer.elapsedSec += step;
           if (timer.remainingSec <= 0) {
             const logged = timer.elapsedSec || timer.durationSec;
-            pauseTimer();
+            pauseTimer(true);
             timer.remainingSec = timer.durationSec;
             timer.elapsedSec = 0;
             persistTimerState();
@@ -1686,6 +1763,7 @@
         timer.running = true;
         timer.lastTickMs = Date.now();
         persistTimerState();
+        playTimerSound("start");
         startSilentAudioAnchor();
         updateTimerUI();
         syncMediaSessionMetadata(true);
@@ -1693,22 +1771,25 @@
         timer.intervalId = setInterval(tickTimer, 500);
       }
 
-      function pauseTimer() {
+      function pauseTimer(silentSound = false) {
+        const wasRunning = timer.running;
         timer.running = false;
         clearInterval(timer.intervalId);
         timer.intervalId = null;
         persistTimerState();
         pauseSilentAudioAnchor();
+        if (wasRunning && !silentSound) playTimerSound("pause");
         updateTimerUI();
         syncMediaSessionMetadata(true);
         syncNativeNotification("paused");
       }
 
-      function resetTimer() {
-        pauseTimer();
+      function resetTimer(silentSound = false) {
+        pauseTimer(true);
         timer.remainingSec = timer.durationSec;
         timer.elapsedSec = 0;
         persistTimerState();
+        if (!silentSound) playTimerSound("reset");
         updateTimerUI();
         syncMediaSessionMetadata(true);
         syncNativeNotification("stop");
@@ -1720,10 +1801,11 @@
           showToast("Run the timer for at least a few seconds first");
           return;
         }
-        pauseTimer();
+        pauseTimer(true);
         timer.remainingSec = timer.durationSec;
         timer.elapsedSec = 0;
         persistTimerState();
+        playTimerSound("save");
         updateTimerUI();
         syncMediaSessionMetadata(true);
         logTimeToGoal(state.selectedGoalId, secToSave, "Logged " + formatDuration(secToSave));
@@ -1731,7 +1813,8 @@
 
       function setCountdownMinutes(mins) {
         mins = Math.max(1, Math.min(600, Math.round(mins)));
-        pauseTimer();
+        pauseTimer(true);
+        playTimerSound("tap");
         timer.mode = "countdown";
         timer.durationSec = mins * 60;
         timer.remainingSec = mins * 60;
@@ -1918,6 +2001,10 @@
       function applyTheme() {
         document.documentElement.setAttribute("data-theme", state.theme);
         document.getElementById("themeBtn").textContent = state.theme === "dark" ? "Light Mode" : "Dark Mode";
+        const soundBtn = document.getElementById("soundBtn");
+        if (soundBtn) {
+          soundBtn.textContent = state.soundEnabled === false ? "Sound: Off" : "Sound: On";
+        }
       }
 
       function renderAll() {
@@ -2013,6 +2100,18 @@
         applyTheme();
       });
 
+      document.getElementById("soundBtn").addEventListener("click", () => {
+        state.soundEnabled = state.soundEnabled === false ? true : false;
+        saveState(true);
+        applyTheme();
+        if (state.soundEnabled) {
+          playTimerSound("tap");
+          showToast("Timer sounds enabled");
+        } else {
+          showToast("Timer sounds muted");
+        }
+      });
+
       document.getElementById("undoBtn").addEventListener("click", undo);
       document.getElementById("redoBtn").addEventListener("click", redo);
 
@@ -2028,7 +2127,8 @@
       });
 
       document.getElementById("modeCountdown").addEventListener("click", () => {
-        pauseTimer();
+        pauseTimer(true);
+        playTimerSound("tap");
         timer.mode = "countdown";
         timer.remainingSec = timer.durationSec;
         timer.elapsedSec = 0;
@@ -2041,7 +2141,8 @@
       });
 
       document.getElementById("modeStopwatch").addEventListener("click", () => {
-        pauseTimer();
+        pauseTimer(true);
+        playTimerSound("tap");
         timer.mode = "stopwatch";
         timer.elapsedSec = 0;
         persistTimerState();
