@@ -1037,20 +1037,15 @@
       let nativeActionListenerAttached = false;
       let syncingFromNative = false;
       let nativeBootPending = false;
-      let nativeVersion = 0;               // last native state version the page has seen
+      let nativeVersion = 0;
       let nativeCompletionInFlight = false;
       let lastNativePushMs = 0;
 
-      // When the Android app (Capacitor) provides the native FocusTimer service, the native
-      // MediaSession + foreground service own Bluetooth / lock-screen / notification controls.
-      // A second WebView media session competes with it and dies when the WebView is frozen,
-      // so the web-side silent-audio anchor is disabled in the app. Set true to re-enable it.
       const WEB_MEDIA_WHEN_NATIVE = false;
       function nativeOwnsMedia() {
         return !WEB_MEDIA_WHEN_NATIVE && !!getNativeFocusTimer();
       }
 
-      // Remember native background logs already applied (prevents double-counting on re-sync)
       const APPLIED_LOGS_KEY = "focusgoal_applied_native_logs_v1";
       let appliedNativeLogs = [];
       try { appliedNativeLogs = JSON.parse(safeStore.get(APPLIED_LOGS_KEY) || "[]"); } catch (e) { appliedNativeLogs = []; }
@@ -1200,7 +1195,8 @@
               durationSec: timer.durationSec,
               remainingSec: timer.remainingSec,
               elapsedSec: timer.elapsedSec,
-              goalId: state.selectedGoalId
+              goalId: state.selectedGoalId,
+              soundEnabled: state.soundEnabled !== false
             }).catch(() => {});
           }
         } catch (e) {}
@@ -1211,8 +1207,6 @@
       // =========================================================================
       let silentAudio = null;
       let streamAudioCtx = null;
-      let useWavFallback = false;
-      let lastReanchorMs = 0;
       let appIconPngUrl = "";
 
       function createSubAudibleWavDataUrl(durationSec = 10, sampleRate = 8000) {
@@ -1287,17 +1281,6 @@
           silentAudio.setAttribute("playsinline", "");
           silentAudio.style.display = "none";
           document.body.appendChild(silentAudio);
-          // If the OS / another app pauses or ends the anchor, mark it stale and bring it back
-          const reanchor = () => {
-            mediaSessionArmed = false;
-            const now = Date.now();
-            if (now - lastReanchorMs < 1500) return;
-            lastReanchorMs = now;
-            setTimeout(() => startSilentAudioAnchor(), 400);
-          };
-          silentAudio.addEventListener("pause", reanchor);
-          silentAudio.addEventListener("ended", reanchor);
-          silentAudio.addEventListener("error", () => { useWavFallback = true; reanchor(); });
         } catch (e) {}
       }
 
@@ -1306,13 +1289,8 @@
         if (!silentAudio) return;
         try {
           const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (AudioCtx && !silentAudio.srcObject && !useWavFallback) {
+          if (AudioCtx && !silentAudio.srcObject) {
             streamAudioCtx = new AudioCtx();
-            streamAudioCtx.onstatechange = () => {
-              if (streamAudioCtx && streamAudioCtx.state !== "running" && streamAudioCtx.state !== "closed") {
-                streamAudioCtx.resume().catch(() => {});
-              }
-            };
             const osc = streamAudioCtx.createOscillator();
             const gain = streamAudioCtx.createGain();
             const dest = streamAudioCtx.createMediaStreamDestination();
@@ -1388,7 +1366,6 @@
             }).catch(() => {
               // Fallback to 10s sub-audible WAV data URL if srcObject is blocked
               try {
-                useWavFallback = true;
                 silentAudio.srcObject = null;
                 silentAudio.src = createSubAudibleWavDataUrl(10, 8000);
                 silentAudio.play().then(() => {
@@ -1492,7 +1469,7 @@
           const raw = safeStore.get(STORAGE_KEY);
           if (!raw) return JSON.parse(JSON.stringify(defaultState));
           const parsed = JSON.parse(raw);
-          parsed.goals = normalizeGoals(parsed.goals);
+          if (!Array.isArray(parsed.goals)) parsed.goals = [];
           return Object.assign(JSON.parse(JSON.stringify(defaultState)), parsed);
         } catch (e) {
           return JSON.parse(JSON.stringify(defaultState));
@@ -1657,14 +1634,14 @@
       async function pullStateFromCloud(silent = true) {
         const endpoint = getFirebaseEndpoint();
         if (!endpoint || !navigator.onLine) return;
-        if (!silent) setSyncIndicator("syncing", "Checking cloud...");
+        setSyncIndicator("syncing", "Checking cloud...");
         try {
           const res = await fetch(endpoint);
           if (!res.ok) throw new Error("HTTP " + res.status);
           const remote = await res.json();
           const timeLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
           if (remote && typeof remote.updatedAt === "number") {
-            const remoteGoals = normalizeGoals(remote.goals);
+            const remoteGoals = Array.isArray(remote.goals) ? remote.goals : [];
             if (remote.updatedAt > (state.updatedAt || 0)) {
               state.goals = remoteGoals;
               state.globalDailyCapSec = remote.globalDailyCapSec || 0;
@@ -1905,29 +1882,6 @@
           : (timer.elapsedSec > 0 ? "Paused (" + formatClock(timer.elapsedSec) + " unsaved)" : "Ready to focus");
       }
 
-      function completeCountdownLocally() {
-        const logged = timer.elapsedSec || timer.durationSec;
-        pauseTimer(true);
-        timer.remainingSec = timer.durationSec;
-        timer.elapsedSec = 0;
-        persistTimerState();
-        updateTimerUI();
-        syncMediaSessionMetadata(true);
-        playChime();
-        logTimeToGoal(state.selectedGoalId, logged, "Completed " + formatDuration(logged) + " timer");
-      }
-
-      // Ask Android (once) to exempt the app from battery optimisation so media/notification
-      // controls keep working while the phone is idle.
-      function maybeRequestBatteryExemption() {
-        const plugin = getNativeFocusTimer();
-        if (!plugin || typeof plugin.requestBatteryExemption !== "function") return;
-        if (safeStore.get("focusgoal_battery_prompted_v1")) return;
-        safeStore.set("focusgoal_battery_prompted_v1", "1");
-        showToast("Allow unrestricted battery so timer controls keep working while idle");
-        setTimeout(() => { plugin.requestBatteryExemption().catch(() => {}); }, 900);
-      }
-
       let lastPersistSec = 0;
       function tickTimer() {
         if (!timer.running) return;
@@ -1941,18 +1895,15 @@
           timer.remainingSec -= step;
           timer.elapsedSec += step;
           if (timer.remainingSec <= 0) {
-            if (getNativeFocusTimer()) {
-              // The native service queues the completed-session log itself; just sync from it.
-              if (!nativeCompletionInFlight) {
-                nativeCompletionInFlight = true;
-                reconcileWithNativeService().then(ok => {
-                  nativeCompletionInFlight = false;
-                  if (!ok && timer.running) completeCountdownLocally();
-                });
-              }
-              return;
-            }
-            completeCountdownLocally();
+            const logged = timer.elapsedSec || timer.durationSec;
+            pauseTimer(true);
+            timer.remainingSec = timer.durationSec;
+            timer.elapsedSec = 0;
+            persistTimerState();
+            updateTimerUI();
+            syncMediaSessionMetadata(true);
+            playChime();
+            logTimeToGoal(state.selectedGoalId, logged, "Completed " + formatDuration(logged) + " timer");
             return;
           }
         } else {
@@ -1965,7 +1916,7 @@
         }
         updateTimerUI();
         syncMediaSessionMetadata(false);
-        if (timer.running && Date.now() - lastNativePushMs > 10000) syncNativeNotification("running");
+        if (timer.running) syncNativeNotification("running");
       }
 
       function startTimer() {
@@ -1980,7 +1931,11 @@
         timer.running = true;
         timer.lastTickMs = Date.now();
         persistTimerState();
-        maybeRequestBatteryExemption();
+        if (getNativeFocusTimer() && typeof getNativeFocusTimer().requestBatteryExemption === "function" && !safeStore.get("focusgoal_battery_prompted_v1")) {
+          safeStore.set("focusgoal_battery_prompted_v1", "1");
+          showToast("Allow unrestricted battery so timer controls keep working while idle");
+          setTimeout(() => { getNativeFocusTimer().requestBatteryExemption().catch(() => {}); }, 900);
+        }
         playTimerSound("start");
         startSilentAudioAnchor();
         updateTimerUI();
@@ -2134,7 +2089,6 @@
 
         filtered.forEach(g => {
           const m = getGoalMetrics(g);
-          const gColor = safeColor(g.color);
           const card = document.createElement("div");
           card.className = "goal-card" + (g.id === state.selectedGoalId ? " selected" : "");
 
@@ -2150,7 +2104,7 @@
           let capSection = "";
           if (g.dailyCapSec > 0) {
             const capPct = Math.min(100, Math.round((m.todayLogged / g.dailyCapSec) * 100));
-            const capBarColor = m.todayLogged >= g.dailyCapSec ? "var(--warning)" : gColor;
+            const capBarColor = m.todayLogged >= g.dailyCapSec ? "var(--warning)" : g.color;
             capSection = `
               <div class="cap-meter">
                 <div class="cap-meter-top">
@@ -2168,19 +2122,19 @@
             <div class="goal-top">
               <div>
                 <div class="goal-title-row">
-                  <span class="color-dot" style="background:${gColor};"></span>
+                  <span class="color-dot" style="background:${g.color};"></span>
                   <span class="goal-title">${escapeHtml(g.title)}</span>
                   ${statusBadge}
                 </div>
                 <div style="font-size:0.78rem;color:var(--text-muted);margin-top:3px;">
-                  Target Date: <strong>${escapeHtml(g.deadline)}</strong> (${m.daysLeft} ${m.daysLeft === 1 ? "day" : "days"} left)
+                  Target Date: <strong>${g.deadline}</strong> (${m.daysLeft} ${m.daysLeft === 1 ? "day" : "days"} left)
                 </div>
               </div>
               <div class="goal-actions">
-                <button class="icon-btn" data-action="select" data-id="${escapeHtml(g.id)}">Focus</button>
-                <button class="icon-btn" data-action="quick15" data-id="${escapeHtml(g.id)}">+15m</button>
-                <button class="icon-btn" data-action="edit" data-id="${escapeHtml(g.id)}">Edit</button>
-                <button class="icon-btn btn-danger-ghost" data-action="delete" data-id="${escapeHtml(g.id)}">Delete</button>
+                <button class="icon-btn" data-action="select" data-id="${g.id}">Focus</button>
+                <button class="icon-btn" data-action="quick15" data-id="${g.id}">+15m</button>
+                <button class="icon-btn" data-action="edit" data-id="${g.id}">Edit</button>
+                <button class="icon-btn btn-danger-ghost" data-action="delete" data-id="${g.id}">Delete</button>
               </div>
             </div>
 
@@ -2189,7 +2143,7 @@
               <strong>${m.pct}%</strong>
             </div>
             <div class="bar-track">
-              <div class="bar-fill" style="width:${m.pct}%;background:${gColor};"></div>
+              <div class="bar-fill" style="width:${m.pct}%;background:${g.color};"></div>
             </div>
 
             <div class="pace-grid">
@@ -2211,25 +2165,6 @@
 
           container.appendChild(card);
         });
-      }
-
-      function safeColor(c) {
-        return (typeof c === "string" && /^#[0-9a-fA-F]{3,8}$/.test(c)) ? c : COLORS[0];
-      }
-
-      function normalizeGoals(arr) {
-        if (arr && !Array.isArray(arr) && typeof arr === "object") arr = Object.values(arr);
-        if (!Array.isArray(arr)) return [];
-        return arr.filter(g => g && typeof g === "object").map((g, i) => ({
-          id: String(g.id != null ? g.id : "g_import_" + Date.now() + "_" + i),
-          title: String(g.title || "Untitled goal"),
-          targetSec: Math.max(0, Number(g.targetSec) || 0),
-          loggedSec: Math.max(0, Number(g.loggedSec) || 0),
-          deadline: (typeof g.deadline === "string" && /^\d{4}-\d{2}-\d{2}$/.test(g.deadline)) ? g.deadline : addDaysStr(14),
-          dailyCapSec: Math.max(0, Number(g.dailyCapSec) || 0),
-          color: safeColor(g.color),
-          dailyLogs: (g.dailyLogs && typeof g.dailyLogs === "object" && !Array.isArray(g.dailyLogs)) ? g.dailyLogs : {}
-        }));
       }
 
       function escapeHtml(str) {
@@ -2452,23 +2387,11 @@
               tickTimer();
               syncMediaSessionMetadata(true);
             }
-            // Native service missing/uninitialised (e.g. killed while idle): push state so it
-            // restarts the foreground notification and media session.
-            if (!didSync) syncNativeNotification(timer.running ? "running" : "paused");
           });
-          if (!nativeOwnsMedia() && (mediaSessionArmed || (silentAudio && silentAudio.paused))) {
-            startSilentAudioAnchor();
-            syncMediaSessionMetadata(true);
-          }
           if (getFirebaseEndpoint()) pullStateFromCloud(true);
         } else {
           persistTimerState();
-          // Hand the latest state to the native service before the WebView gets frozen
-          syncNativeNotification(timer.running ? "running" : "paused");
         }
-      });
-      window.addEventListener("pageshow", () => {
-        if (!nativeOwnsMedia() && silentAudio && silentAudio.paused) startSilentAudioAnchor();
       });
 
       window.addEventListener("pagehide", persistTimerState);
@@ -2664,12 +2587,9 @@
           return false;
         }
         pushHistory("Import backup");
-        state.goals = normalizeGoals(parsed.goals);
-        state.globalDailyCapSec = Math.max(0, Number(parsed.globalDailyCapSec) || 0);
-        if (parsed.selectedGoalId) state.selectedGoalId = String(parsed.selectedGoalId);
-        if (!state.goals.some(g => g.id === state.selectedGoalId)) {
-          state.selectedGoalId = state.goals.length ? state.goals[0].id : "";
-        }
+        state.goals = parsed.goals;
+        state.globalDailyCapSec = parsed.globalDailyCapSec || 0;
+        if (parsed.selectedGoalId) state.selectedGoalId = parsed.selectedGoalId;
         saveState();
         renderAll();
         showToast("Imported " + state.goals.length + " goals successfully");
@@ -2827,8 +2747,6 @@
       updateOnlineStatus();
       initPWA();
       if (getNativeFocusTimer()) {
-        // Ask the native engine first; only fall back to the web-saved timer if it has no state.
-        // Native pushes are held until this settles so default values never overwrite native state.
         nativeBootPending = true;
         Promise.race([
           reconcileWithNativeService(),
@@ -2853,15 +2771,11 @@
 
       // Keep-alive heartbeat every 15s to prevent OS/Bluetooth idle timeout while paused or reset
       setInterval(() => {
-        if (!nativeOwnsMedia()) {
-          if (silentAudio && (silentAudio.paused || silentAudio.ended)) {
-            mediaSessionArmed = false;
+        if (mediaSessionArmed) {
+          if (silentAudio && silentAudio.paused) {
             startSilentAudioAnchor();
           }
-          if (mediaSessionArmed) {
-            setupMediaSessionHandlers();
-            syncMediaSessionMetadata(false);
-          }
+          syncMediaSessionMetadata(false);
         }
         if (getNativeFocusTimer()) {
           syncNativeNotification(timer.running ? "running" : "paused");
